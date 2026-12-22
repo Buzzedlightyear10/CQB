@@ -810,7 +810,7 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     const S = isM3 ? scene.m3 : (scene.s3 || scene.s);
     const renderer = new T.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: !!opts.keep, powerPreference: 'high-performance' });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFSoftShadowMap;
+    renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFShadowMap;
     renderer.outputColorSpace = T.SRGBColorSpace; renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
     const stage = document.createElement('div'); stage.className = 'stage3d'; host.appendChild(stage); stage.appendChild(renderer.domElement);
     const sc = new T.Scene(); sc.background = new T.Color(0x101A1D); sc.fog = new T.Fog(0xC4CDCF, 45, 150);
@@ -977,7 +977,7 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     // controls
     const el = renderer.domElement; el.style.touchAction = 'none';
     const ptrs = new Map(); let lastD = 0, lastTap = 0;
-    el.addEventListener('pointerdown', e => { el.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]); const n = performance.now(); if (n - lastTap < 300) { Object.assign(view, home); free = false; state.yaw = 0; state.pitch = 0; } lastTap = n; });
+    el.addEventListener('pointerdown', e => { el.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]); const n = performance.now(); if (ptrs.size > 1) { lastTap = 0; return; } if (n - lastTap < 300) { Object.assign(view, home); free = false; state.yaw = 0; state.pitch = 0; } lastTap = n; });
     el.addEventListener('pointermove', e => {
       if (!ptrs.has(e.pointerId)) return; const [px, py] = ptrs.get(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]);
       if (ptrs.size === 1) {

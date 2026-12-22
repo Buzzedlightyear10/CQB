@@ -129,7 +129,7 @@
   // ---- router ----
   function route() {
     app.dataset.ok = '1';
-    stopAudio(); clearDiagrams(); stop3D();
+    stopAudio(); clearDiagrams(); stop3D(); notice('');
     document.body.classList.remove('figmax'); try { if (document.fullscreenElement) document.exitFullscreen().catch(() => { }); } catch (e) { }
     const h = location.hash.replace(/^#\/?/, '');
     const [a, b] = h.split('/');
@@ -151,7 +151,9 @@
     go.onclick = close; cv.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
   })();
   function stop3D() { try { window.CQB3D && window.CQB3D.unmount(); } catch (e) { } }
-  function stopAudio() { try { audio.pause(); } catch (e) { } audio.onended = null; audio.ontimeupdate = null; audio.onerror = null; try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) { } if (timer) { clearInterval(timer); timer = null; } }
+  // Stopping or replacing narration also cancels whatever was waiting on it: the pause before the next scene,
+  // the result of play() and the device voice's "finished" event. `run` tells a late callback it is out of date.
+  function stopAudio() { run++; clearTimeout(advanceT); try { audio.pause(); } catch (e) { } audio.onended = null; audio.ontimeupdate = null; audio.onerror = null; try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) { } if (timer) { clearInterval(timer); timer = null; } }
 
   // ---- offline saving (website version) ----
   const AUD_CACHE = 'cqb-audio-v1';
@@ -192,7 +194,7 @@
   if (DATA.web && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     window.addEventListener('load', () => { const had = !!navigator.serviceWorker.controller; let reloaded = false;
       navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !reloaded) { reloaded = true; location.reload(); } });
-      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { try { r.update(); } catch (e) { } }).catch(() => { });
+      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => { }); }); });
   }
 
@@ -370,7 +372,7 @@
       const wk = narr === 'hi' && AUDIO['hi:welcome'] ? 'hi:welcome' : 'welcome';
       const c = clipFor(wk); if (!c) return;
       audio.src = c; audio.dataset.k = 'welcome'; audio.playbackRate = rate;
-      const pr = audio.play(); if (pr && pr.catch) pr.catch(() => { btn.textContent = 'Play the introduction'; notice('Sound is blocked here. Open the file in Chrome or Safari.'); });
+      const pr = audio.play(); if (pr && pr.catch) pr.catch(err => { if (err && err.name === 'AbortError') return; btn.textContent = 'Play the introduction'; notice('Sound is blocked here. Open the file in Chrome or Safari.'); });
       btn.textContent = 'Pause the introduction';
       audio.onended = () => btn.textContent = 'Play the introduction';
     };
@@ -431,7 +433,7 @@
   }
 
   // ---- lesson player ----
-  let timer = null;
+  let timer = null, advanceT = 0, run = 0;
   function lessonView(id) {
     const lesson = ALL.find(l => l.id === id);
     if (!lesson) { location.hash = '#/'; return; }
@@ -440,9 +442,9 @@
     try { explore = sessionStorage.getItem('cqb-explore') === '1'; } catch (e) { }
     prog.last = id; save();
     const nextAny = ALL[ALL.indexOf(lesson) + 1];
-    let narrSrc = null, tStart = 0, tDur = 1;
+    let narrSrc = null, tStart = 0, tDur = 1, heldF = 0;
     const clipDur = () => { if (audio.duration && isFinite(audio.duration)) return audio.duration; const s = lesson.scenes[si]; return (narr === 'hi' && audio.dataset.k && audio.dataset.k.startsWith('hi:') ? s.durH : s.dur) || null; };
-    const narrF = () => narrSrc === 'audio' ? (clipDur() ? Math.min(1, audio.currentTime / clipDur()) : null) : narrSrc === 'timer' ? Math.min(1, (performance.now() - tStart) / tDur) : null;
+    const narrF = () => narrSrc === 'audio' ? (clipDur() ? Math.min(1, audio.currentTime / clipDur()) : null) : narrSrc === 'timer' ? Math.min(1, (performance.now() - tStart) / tDur) : narrSrc === 'held' ? heldF : null;
     const beatsNow = () => { const s = lesson.scenes[si]; return (narrSrc === 'audio' && audio.dataset.k && audio.dataset.k.startsWith('hi:') && s.beatsH) ? s.beatsH : s.beats; };
     const callsNow = () => { const s = lesson.scenes[si]; return (narrSrc === 'audio' && audio.dataset.k && audio.dataset.k.startsWith('hi:') && s.calloutsH) ? s.calloutsH : s.callouts; };
     const startSync = (src, dur) => { narrSrc = src; if (src === 'timer') { tStart = performance.now(); tDur = dur; } attachFollow(); };
@@ -558,7 +560,6 @@
       };
       fsb.onclick = () => setMax(!figEl.classList.contains('max'));
       document.onfullscreenchange = () => { if (!document.fullscreenElement && figEl.isConnected && figEl.classList.contains('max')) setMax(false); };
-      document.addEventListener('keydown', e => { if (e.key === 'Escape' && figEl.isConnected && figEl.classList.contains('max')) setMax(false); });
       const has = can3d && window.CQB3D.has3D(s), hasFilm = !!s.film;
       vt.hidden = !(has || hasFilm); vt.querySelector('[data-v="2d"]').textContent = s.d === 'plan' ? 'Plan' : s.d === 'cards' ? 'Cards' : 'Diagram';
       vt.querySelector('[data-v="film"]').hidden = !hasFilm; vt.querySelector('[data-v="3d"]').hidden = !has;
@@ -599,6 +600,8 @@
       cap.querySelectorAll('span').forEach((sp, j) => sp.classList.toggle('now', j === k));
     }
     function play() {
+      clearTimeout(advanceT);
+      const mine = run;
       if (narr === 'off' || (narr === 'hi' && !AUDIO[`hi:${lesson.id}_${si}`] && lesson.scenes[si].nh)) {
         // Silent mode: captions only. Play runs the scene on a reading timer; otherwise move on with Next.
         setPlaying(true); notice('');
@@ -623,7 +626,7 @@
         if (fellBack) return; fellBack = true; // the error event and play() both report the same failure
         const dur = text.split(' ').length / 2.6 / rate * 1000; let el = 0;
         startSync('timer', dur);
-        const spoken = speak(text, () => { if (timer) { clearInterval(timer); timer = null; } sceneEnded(); }, useHi ? 'hi' : 'en');
+        const spoken = speak(text, () => { if (mine !== run) return; if (timer) { clearInterval(timer); timer = null; } sceneEnded(); }, useHi ? 'hi' : 'en');
         // With no suitable voice, run the scene on a reading timer so the lesson still moves on.
         const tm = timer = setInterval(() => { el += 200; highlight(el / dur); if (!spoken && el >= dur) { clearInterval(timer); timer = null; sceneEnded(); } }, 200);
         const how = spoken ? 'Using your device voice instead.' : 'Showing the text instead.';
@@ -640,6 +643,7 @@
         audio.onerror = () => { if (audio.dataset.k === key && audio.error && (audio.error.code === 3 || audio.error.code === 4)) { setPlaying(true); deviceVoice(); } };
         const pr = audio.play();
         if (pr && pr.then) pr.then(() => notice('')).catch(err => {
+          if (mine !== run) return;
           setPlaying(false);
           if (err && err.name === 'NotAllowedError') notice('Tap the play button to start the narration.');
           else if (err && err.name === 'AbortError') { /* playback was interrupted by a tap or scene change: not a failure */ }
@@ -653,13 +657,13 @@
         timer = setInterval(() => { el += 200; highlight(el / dur); if (el >= dur) { clearInterval(timer); timer = null; sceneEnded(); } }, 200);
       }
     }
-    function pause() { stopAudio(); setPlaying(false); }
+    function pause() { if (narrSrc === 'timer') { heldF = narrF(); narrSrc = 'held'; } stopAudio(); setPlaying(false); }
     function sceneEnded() {
       setPlaying(false);
       if (explore) return;
       const chk = lesson.checks.find(c => c.after === si && !answered[lesson.checks.indexOf(c)]);
       if (chk) return ask(chk);
-      setTimeout(() => advance(), 900);
+      advanceT = setTimeout(advance, 900);
     }
     function advance() {
       if (si < lesson.scenes.length - 1) show(si + 1, true);
@@ -691,6 +695,7 @@
       });
     }
     function finish() {
+      stopAudio(); setPlaying(false);
       prog.done[lesson.id] = true; save();
       const next = L[li + 1];
       const ov = $('.overlay', app); ov.hidden = false;
@@ -716,26 +721,38 @@
     $('#lrestart').onclick = () => { const ov = $('.overlay', app); if (ov) ov.hidden = true; answered = {}; show(0, !explore); window.scrollTo(0, 0); };
     $('#next').onclick = () => { if (si < lesson.scenes.length - 1) show(si + 1, playing); else finish(); };
     $('#prev').onclick = () => { if (si > 0) show(si - 1, playing); };
-    // Swipe left or right on the picture or captions to change scene (not on the 3D view, where dragging turns the camera).
-    let sx = null, sy = 0;
-    app.addEventListener('touchstart', e => { const t = e.target; if (t.closest('.view3d,.controls,.anim,input,button')) { sx = null; return; } sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
-    app.addEventListener('touchend', e => { if (sx === null) return; const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; sx = null;
-      if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.6) (dx < 0 ? $('#next') : $('#prev')).click(); }, { passive: true });
     $('#rate').onclick = (e) => { rate = RATES[(RATES.indexOf(rate) + 1) % RATES.length]; e.currentTarget.textContent = `${rate}×`; audio.playbackRate = rate; };
     $('#cc').onclick = (e) => { captions = !captions; cap.hidden = !captions; e.currentTarget.setAttribute('aria-pressed', captions); };
     $('#narr').onclick = (e) => { const was = playing; nextNarr(); e.currentTarget.innerHTML = NARR_LABEL[narr]; stopAudio(); const s = lesson.scenes[si]; const t = (narr === 'hi' && s.nh) ? s.nh : s.n; sentences = t.match(/[^.!?।]+[.!?।]+/g) || [t]; cap.innerHTML = sentences.map((x, k) => `<span data-k="${k}">${esc(x.trim())} </span>`).join(''); if (was) play(); else setPlaying(false); };
     app.querySelectorAll('.dot').forEach(d => d.onclick = () => show(+d.dataset.i, playing));
     document.onkeydown = (e) => {
-      if (!$('.player', app) || !$('.overlay', app).hidden) return;
-      if (e.target.closest && e.target.closest('button,a') && e.key === ' ') return;
+      if (!$('.player', app) || !$('.overlay', app).hidden || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.target.closest && (e.target.closest('input') || (e.key === ' ' && e.target.closest('button,a,summary')))) return;
       if (e.key === ' ') { e.preventDefault(); playing ? pause() : play(); }
       if (e.key === 'ArrowRight') $('#next').click();
       if (e.key === 'ArrowLeft') $('#prev').click();
     };
     show(0, false);
     // Start straight away: arriving here was a tap, so the browser allows sound.
-    setTimeout(play, 150);
+    const player = $('.player', app);
+    setTimeout(() => { if (player.isConnected && !playing) play(); }, 150); // not if the reader has already moved on
   }
+
+  // Swipe left or right on the picture or captions to change scene. Attached once: adding it for every lesson made
+  // one swipe jump several scenes. Not on the 3D view (dragging turns the camera), over a dialog, or with two fingers.
+  let sx = null, sy = 0;
+  app.addEventListener('touchstart', e => {
+    sx = null;
+    if (e.touches.length !== 1 || !$('.player', app) || e.target.closest('.view3d,.controls,.anim,.overlay,input,button')) return;
+    sx = e.touches[0].clientX; sy = e.touches[0].clientY;
+  }, { passive: true });
+  app.addEventListener('touchend', e => {
+    if (sx === null || !$('.player', app)) return;
+    const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; sx = null;
+    if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.6) $(dx < 0 ? '#next' : '#prev', app).click();
+  }, { passive: true });
+  // Escape closes the expanded picture.
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') { const b = $('.fig.max .fsb', app); if (b) b.click(); } });
 
   // ---- phase test ----
   function testView(n) {

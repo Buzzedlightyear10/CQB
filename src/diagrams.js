@@ -167,6 +167,7 @@ function txt(x, y, s, cls = 'dl', anchor = 'start', fill) {
 }
 function bubble(x, y, s, col = K.blue, show = 1) {
   if (show <= 0) return '';
+  y = Math.max(y, 28);
   const w = s.length * 7 + 22;
   return `<g opacity="${show}"><rect x="${x - w / 2 + 2}" y="${y - 25}" width="${w}" height="22" rx="11" fill="#000" fill-opacity=".35"/>` +
     `<rect x="${x - w / 2}" y="${y - 27}" width="${w}" height="22" rx="11" fill="#22343A" stroke="${col}" stroke-width="1.4"/>` +
@@ -174,16 +175,25 @@ function bubble(x, y, s, col = K.blue, show = 1) {
     `<path d="M${x - 5},${y - 5.5} L${x},${y + 1} L${x + 5},${y - 5.5}" fill="#22343A" stroke="${col}" stroke-width="1.4"/>` +
     `<text x="${x + 5}" y="${y - 12}" text-anchor="middle" class="dl b" fill="${K.ink}">${esc(s)}</text></g>`;
 }
-function card(x, y, w, h, title, body, on, col = K.blue, num) {
+// How a card's text breaks into lines, and the height it needs. `small` is the tighter setting for crowded scenes,
+// where a one or two letter title (a grade, say) also moves beside the text instead of sitting above it.
+function cardText(w, title, body, num, small) {
+  const tag = !!(small && body && title && title.length <= 2 && num === undefined);
+  const indent = tag ? 34 : num !== undefined ? 46 : 16;
+  const room = w - indent - (small ? 8 : 12), lh = small ? 13 : 16, head = small ? 19 : 25, first = tag ? 16 : small ? 35 : 44;
+  const tl = title && !tag ? wrap(title, room / 7.6) : [], bl = body ? wrap(body, room / (small ? 5.6 : 6.6)) : [];
+  const off = Math.max(0, tl.length - 1) * 17;
+  return { tag, indent, tl, bl, off, lh, head, first, need: (bl.length ? first + off + (bl.length - 1) * lh : head + off) + (small ? 5 : 6) };
+}
+function card(x, y, w, h, title, body, on, col = K.blue, num, small = false) {
   let s = `<rect x="${x + 1.5}" y="${y + 2.5}" width="${w}" height="${h}" rx="8" fill="#000" fill-opacity="${on ? .35 : .15}"/>`;
   s += `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="url(#${on ? 'cardg' : 'cardo'})" stroke="${on ? col : 'rgba(201,211,204,.14)'}" stroke-width="${on ? 1.6 : 1}"/>`;
   if (on) s += `<rect x="${x}" y="${y + 10}" width="3.5" height="${Math.max(10, h - 20)}" rx="1.75" fill="${col}"/>`;
-  let tx = x + 16;
-  if (num !== undefined) { s += `<text x="${x + 16}" y="${y + 35}" class="dh" fill="${on ? col : K.muted}" font-size="30" opacity="${on ? 1 : .6}">${num}</text>`; tx = x + 46; }
-  const tl = title ? wrap(title, (w - (tx - x) - 12) / 7.6) : [];
-  tl.forEach((ln, i) => { s += `<text x="${tx}" y="${y + 25 + i * 17}" class="dl b" fill="${on ? K.ink : '#C3CEC9'}" font-size="14">${esc(ln)}</text>`; });
-  const off = Math.max(0, tl.length - 1) * 17;
-  if (body) wrap(body, (w - (tx - x) - 12) / 6.6).forEach((ln, i) => { s += `<text x="${tx}" y="${y + 44 + off + i * 16}" class="dl" fill="${on ? '#AFC0BB' : K.muted}">${esc(ln)}</text>`; });
+  const { tag, indent, tl, bl, off, lh, head, first } = cardText(w, title, body, num, small), tx = x + indent;
+  if (num !== undefined) s += `<text x="${x + 16}" y="${y + 35}" class="dh" fill="${on ? col : K.muted}" font-size="30" opacity="${on ? 1 : .6}">${num}</text>`;
+  if (tag) s += `<text x="${x + 14}" y="${y + h / 2 + 6}" class="dh" fill="${on ? col : K.muted}">${esc(title)}</text>`;
+  tl.forEach((ln, i) => { s += `<text x="${tx}" y="${y + head + i * 17}" class="dl b" fill="${on ? K.ink : '#C3CEC9'}" font-size="14">${esc(ln)}</text>`; });
+  bl.forEach((ln, i) => { s += `<text x="${tx}" y="${y + first + off + i * lh}" class="dl${small ? ' sm' : ''}" fill="${on ? '#AFC0BB' : K.muted}">${esc(ln)}</text>`; });
   return s;
 }
 function wrap(s, n) {
@@ -791,30 +801,63 @@ D.plan = (t0, S) => {
   if (S.scale) s += scale(16, 288);
   return s;
 };
+// Rows share the height equally unless some card's text would spill out of it. Then each row takes what its text
+// needs, and if that still does not fit the picture, the body text is set smaller.
+function cardRows(S, rows, cols, w, h, room) {
+  for (const small of [false, true]) {
+    const need = Array(rows).fill(0);
+    S.items.forEach((it, i) => { const r = Math.floor(i / cols); need[r] = Math.max(need[r], cardText(w, it[0], it[1], S.num ? i + 1 : undefined, small).need); });
+    if (need.every(v => v <= h)) return { small, hs: Array(rows).fill(h) };
+    const spare = room - need.reduce((a, v) => a + v, 0);
+    if (spare >= 0 || small) return { small, hs: need.map(v => v + Math.max(0, Math.min(h - v, spare / rows))) };
+  }
+}
 D.cards = (t, S) => {
   const n = S.items.length, cols = S.cols || (n > 3 ? 2 : 1), rows = Math.ceil(n / cols);
-  const top = S.title ? 34 : 12, gap = 8, w = (480 - 24 - gap * (cols - 1)) / cols, h = Math.min(130, (300 - top - 10 - gap * (rows - 1)) / rows);
+  const top = S.title ? 34 : 12, gap = 8, w = (480 - 24 - gap * (cols - 1)) / cols, room = 300 - top - 10 - gap * (rows - 1), h = Math.min(130, room / rows);
   const on = Math.floor(t / (S.cycle || 2.4)) % n;
+  const { small, hs } = cardRows(S, rows, cols, w, h, room), ys = [top];
+  for (const v of hs) ys.push(ys[ys.length - 1] + v + gap);
   let s = S.title ? txt(12, 24, S.title, 'dl b', 'start', K.ink) : '';
-  S.items.forEach((it, i) => { s += card(12 + (i % cols) * (w + gap), top + Math.floor(i / cols) * (h + gap), w, h, it[0], it[1], on === i, col(S.col || 'b'), S.num ? i + 1 : undefined); });
+  S.items.forEach((it, i) => { const r = Math.floor(i / cols); s += card(12 + (i % cols) * (w + gap), ys[r], w, hs[r], it[0], it[1], on === i, col(S.col || 'b'), S.num ? i + 1 : undefined, small); });
   return s;
 };
+// Boxes for a flow diagram. A long label wraps onto more lines so it cannot run into the box beside it,
+// and a box near the edge moves in far enough to stay on the picture.
+function flowBoxes(nodes) {
+  const all = Object.entries(nodes), out = {};
+  for (const [k, [x, y, l]] of all) {
+    let max = 472;
+    for (const [j, [x2, y2]] of all) if (j !== k && Math.abs(y2 - y) < 40) max = Math.min(max, Math.abs(x2 - x) - 18);
+    const lines = l.length * 7 + 20 > max ? wrap(l, Math.floor((max - 16) / 6.8)) : [l];
+    const w = Math.min(max, Math.max(80, Math.max(...lines.map(s => s.length)) * 7.4 + 20)), h = 34 + (lines.length - 1) * 15;
+    out[k] = { x: clamp(x, w / 2 + 4, W - w / 2 - 4), y, w, h, lines };
+  }
+  return out;
+}
 D.flow = (t, S) => {
   const cur = S.path ? S.path[Math.floor(t / (S.step || 1.4)) % S.path.length] : null;
+  const B = flowBoxes(S.nodes);
   let s = '';
   for (const [a, b, l] of S.edges) {
-    const [x1, y1] = S.nodes[a], [x2b, y2b, lb] = S.nodes[b];
-    const wB = Math.max(80, (lb || '').length * 7.4 + 20) / 2 + 3, hB = 20;
-    const dx = x2b - x1, dy = y2b - y1, f = Math.min(wB / Math.max(1e-6, Math.abs(dx)), hB / Math.max(1e-6, Math.abs(dy)), 1);
-    const x2 = x2b - dx * f, y2 = y2b - dy * f;
-    const lA = S.nodes[a][2] || '', wA = Math.max(80, lA.length * 7.4 + 20) / 2 + 2, fA = Math.min(wA / Math.max(1e-6, Math.abs(dx)), 19 / Math.max(1e-6, Math.abs(dy)), 1);
-    const x1s = x1 + dx * fA, y1s = y1 + dy * fA;
+    const p = B[a], q = B[b], dx = q.x - p.x, dy = q.y - p.y;
+    // An arrow that skips over a box in its own row goes round underneath, not through the text.
+    if (Math.abs(dy) < 1 && Object.values(B).some(n => Math.abs(n.y - p.y) < 1 && (n.x - p.x) * (n.x - q.x) < 0)) {
+      const under = Math.max(...Object.values(B).filter(n => Math.abs(n.y - p.y) < 40).map(n => n.y + n.h / 2)) + 16;
+      s += `<path d="M${p.x},${p.y + p.h / 2 + 2} V${under} H${q.x} V${q.y + q.h / 2 + 3}" fill="none" stroke="${K.muted}" stroke-width="1.5" marker-end="url(#arr)"/>`;
+      if (l) s += txt((p.x + q.x) / 2, under - 4, l, 'dl sm', 'middle');
+      continue;
+    }
+    const edge = (n, pad) => Math.min((n.w / 2 + pad) / Math.max(1e-6, Math.abs(dx)), (n.h / 2 + pad) / Math.max(1e-6, Math.abs(dy)), 1);
+    const f = edge(q, 3), fA = edge(p, 2);
+    const x2 = q.x - dx * f, y2 = q.y - dy * f, x1s = p.x + dx * fA, y1s = p.y + dy * fA;
     s += `<line x1="${x1s}" y1="${y1s}" x2="${x2}" y2="${y2}" stroke="${K.muted}" stroke-width="1.5" marker-end="url(#arr)"/>`;
-    if (l) s += txt((x1s + x2) / 2 + 6, (y1s + y2) / 2 - 4, l, 'dl sm', 'start');
+    if (l) s += Math.abs(dy) < 1 ? txt((x1s + x2) / 2, y1s - 6, l, 'dl sm', 'middle') : txt((x1s + x2) / 2 + 6, (y1s + y2) / 2 - 4, l, 'dl sm', 'start');
   }
-  for (const [k, [x, y, l, c]] of Object.entries(S.nodes)) {
-    const on = k === cur, w = Math.max(80, l.length * 7.4 + 20);
-    s += `<rect x="${x - w / 2 + 1.5}" y="${y - 15}" width="${w}" height="34" rx="17" fill="#000" fill-opacity=".3"/><rect x="${x - w / 2}" y="${y - 17}" width="${w}" height="34" rx="17" fill="url(#${on ? 'cardg' : 'cardo'})" stroke="${on ? col(c || 'b') : 'rgba(201,211,204,.25)'}" stroke-width="${on ? 2.2 : 1}"/>` + `<text x="${x}" y="${y + 5}" text-anchor="middle" class="dl b" fill="${on ? K.ink : '#B5C2BD'}">${esc(l)}</text>`;
+  for (const [k, [, , , c]] of Object.entries(S.nodes)) {
+    const { x, y, w, h, lines } = B[k], on = k === cur, top = y - h / 2, r = Math.min(17, h / 2);
+    s += `<rect x="${x - w / 2 + 1.5}" y="${top + 2}" width="${w}" height="${h}" rx="${r}" fill="#000" fill-opacity=".3"/><rect x="${x - w / 2}" y="${top}" width="${w}" height="${h}" rx="${r}" fill="url(#${on ? 'cardg' : 'cardo'})" stroke="${on ? col(c || 'b') : 'rgba(201,211,204,.25)'}" stroke-width="${on ? 2.2 : 1}"/>`;
+    lines.forEach((ln, i) => { s += `<text x="${x}" y="${y + 5 + (i - (lines.length - 1) / 2) * 15}" text-anchor="middle" class="dl b" fill="${on ? K.ink : '#B5C2BD'}">${esc(ln)}</text>`; });
   }
   if (S.note) s += txt(240, 292, S.note, 'dl sm', 'middle');
   return s;
