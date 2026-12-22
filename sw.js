@@ -1,6 +1,6 @@
 // Offline support for the CQB course website. Core files are cached on install;
 // narration is cached when played or when the reader saves a language for offline use.
-const CORE = 'cqb-core-8dbaf07cb3', AUD = 'cqb-audio-v1';
+const CORE = 'cqb-core-37aae4f818', AUD = 'cqb-audio-v1';
 const CORE_FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-180.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CORE).then(c => c.addAll(CORE_FILES)).then(() => self.skipWaiting()));
