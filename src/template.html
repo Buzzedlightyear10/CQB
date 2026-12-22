@@ -23,11 +23,14 @@ __ART__  --ground:#172327; --panel:#213237; --panel2:#1C2C31; --line:rgba(201,21
   --disp:"Saira C","Arial Narrow",sans-serif; --body:"Plex",system-ui,sans-serif;
 }
 *{box-sizing:border-box}
-html{background:var(--ground);color:var(--ink);font:16px/1.55 var(--body);-webkit-text-size-adjust:100%}
+html{color-scheme:dark;background:var(--ground);color:var(--ink);font:16px/1.55 var(--body);-webkit-text-size-adjust:100%}
 body{margin:0;min-height:100vh}
 a{color:inherit}
 :focus-visible{outline:2px solid var(--yellow);outline-offset:2px}
-.ptitle:focus,h1:focus{outline:0} /* titles take focus when a page opens; they are not controls */
+:is(h1,h2,.sub,.result):focus{outline:0} /* these take focus when a page opens or from the skip link; they are not controls */
+.sr{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.skip{position:fixed;left:12px;top:calc(12px + env(safe-area-inset-top));z-index:40;transform:translateY(-200%);padding:12px 18px;border-radius:8px;background:var(--yellow);color:#1A1606;font-weight:600;text-decoration:none}
+.skip:focus{transform:none}
 h1,h2,h3{font-family:var(--disp);font-weight:700;line-height:1.05;margin:0;letter-spacing:.005em}
 #app{max-width:1080px;margin:0 auto;padding:0 18px 60px}
 
@@ -269,7 +272,7 @@ html{overflow-x:clip}
 .back{text-decoration:none;font-weight:600;color:var(--muted);padding:8px 10px 8px 0}
 .back::before{content:"‹ ";font-size:18px}
 .back:hover{color:var(--ink)}
-.ptitle{font:700 20px var(--disp);flex:1;min-width:200px}
+.ptitle{font:700 20px var(--disp);letter-spacing:normal;flex:1;min-width:200px}
 .dots{display:flex;gap:6px}
 /* A thin bar to look at, a taller button to press. */
 .dot{width:26px;height:28px;border:0;background:none;cursor:pointer;padding:0}
@@ -347,7 +350,7 @@ body.figmax .controls{z-index:46}
 .ctl.play .i-pause{display:none}.ctl.play.on .i-pause{display:block}.ctl.play.on .i-play{display:none}
 .ctl[aria-pressed="false"]{color:var(--muted);text-decoration:line-through}
 
-.overlay{position:fixed;inset:0;background:rgba(10,18,20,.78);display:grid;place-items:center;padding:16px;z-index:10;overflow:auto}
+.overlay{position:fixed;inset:0;background:rgba(10,18,20,.78);display:grid;place-items:center;padding:16px;z-index:10;overflow:auto;overscroll-behavior:contain}
 .overlay[hidden]{display:none}
 .dialog{background:var(--panel);border:1px solid var(--line);border-top:4px solid var(--yellow);border-radius:10px;max-width:620px;width:100%;padding:22px}
 .dialog.end{border-top-color:var(--green)}
@@ -386,6 +389,11 @@ body.figmax .controls{z-index:46}
 
 #snd{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom));z-index:20;background:var(--yellow);color:#1A1A10;font-weight:600;font-size:14px;padding:10px 14px;border-radius:6px;width:max-content;max-width:calc(100% - 24px);text-align:center}
 #snd[hidden]{display:none}
+@media(max-width:759px){
+  #snd.dock{left:0;right:0;transform:none;width:auto;max-width:none;border-radius:0;bottom:calc(73px + env(safe-area-inset-bottom))}
+  html.m #snd.dock{bottom:calc(77px + env(safe-area-inset-bottom))}
+  .noticed .player{padding-bottom:150px}
+}
 .annexv{max-width:860px;margin:0 auto;padding-bottom:40px}
 .annexv .sub{color:var(--muted);margin:16px 0}
 .refg{margin-top:28px}
@@ -396,8 +404,8 @@ body.figmax .controls{z-index:46}
 .reft td{color:var(--muted)}
 .reft td.q{width:14%;color:var(--yellow);font-weight:600;white-space:nowrap}
 @media(max-width:600px){.reft th,.reft td{display:block;width:auto;padding:4px 0}.reft tr{display:block;padding:10px 0;border-top:1px solid var(--line)}.reft th,.reft td{border:0}}
-@media print{.controls,.back,.btn{display:none}html,body{background:#fff;color:#000}.reft td,.annexv .sub{color:#333}}
-@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+@media print{.controls,.back,.btn,.skip{display:none}html,body{color-scheme:light;background:#fff;color:#000}.reft td,.annexv .sub{color:#333}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important}}
 
 .kit{max-width:860px;margin:0 auto;padding:18px 16px 60px}
 .kit h1{font:700 34px var(--disp);margin:6px 0 4px;letter-spacing:.01em}
@@ -474,9 +482,18 @@ details.vids .vwhy{font-size:13px;color:var(--muted)}
 .gres .gcode{margin:0;color:var(--muted)}.gres .gcode b{font:700 22px var(--disp);color:var(--ink);letter-spacing:.04em}
 .gres h2{margin:4px 0 6px}.gres h3{margin:14px 0 4px;font-size:15px}.gres ul{margin:0;padding-left:20px}.gres li{margin:3px 0}
 .glim{color:var(--muted)}
+/* Hover feedback, only where there is a real pointer: on touch screens it would stick after a tap. */
+@media(hover:hover){
+  .ctl:hover:not(:disabled),.chip:hover,.lb:hover,.fsb:hover,.ab:hover{border-color:var(--wall)}
+  .vtb:hover:not([aria-pressed="true"]),.ctl3d button:hover:not([aria-pressed="true"]),.seg2 .ab:hover:not([aria-pressed="true"]){color:var(--ink)}
+  .ctl.play:hover,#cover .go:hover{filter:brightness(1.08)}
+  .dot:hover:not(.cur)::before{background:var(--wall)}
+}
 </style>
 </head>
 <body>
+<a class="skip" href="#app">Skip to content</a>
+<div class="sr" id="say" role="status"></div>
 <main id="app"><div id="boot" style="max-width:640px;margin:40px auto;padding:20px;font:16px/1.5 sans-serif;color:#E8EEE9">
 <h1 style="font-size:24px;margin:0 0 10px">CQB Training Package</h1>
 <p>Loading the course. This can take up to half a minute on a phone.</p>

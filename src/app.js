@@ -126,8 +126,17 @@
   }
   function notice(msg) {
     let n = document.getElementById('snd'); if (!n) { n = document.createElement('div'); n.id = 'snd'; n.setAttribute('role', 'status'); document.body.appendChild(n); }
+    // In a lesson on a phone the message docks above the controls, and the page leaves room for it.
+    const dock = !!msg && !!$('.player', app); n.classList.toggle('dock', dock); document.body.classList.toggle('noticed', dock);
     n.textContent = msg; n.hidden = !msg;
   }
+  // Tell screen readers something that is only shown, without moving focus.
+  const say = msg => { const s = document.getElementById('say'); if (s) s.textContent = msg; };
+  // Focus a title or heading so reading carries on from there.
+  const land = (el, scroll) => { el.tabIndex = -1; el.focus({ preventScroll: !scroll }); };
+  // Skip link: past the page's header to what the page is for. A plain "#main" link would be taken for a route.
+  const skip = document.querySelector('.skip');
+  if (skip) skip.onclick = e => { e.preventDefault(); const el = ['.sh', '.ix > h2', '.testv h2', '.result', '.annexv .sub', '.kit .sub'].map(s => $(s, app)).find(Boolean); if (el) land(el, true); };
 
   // ---- router ----
   const SITE = document.title;
@@ -138,14 +147,14 @@
     const h = $('.ptitle, .kit h1', app);
     document.title = h ? `${h.textContent.trim()} · CQB Training` : SITE;
     const to = h || $('.hh h1', app);
-    if (routed && to && !app.contains(document.activeElement)) { to.tabIndex = -1; to.focus({ preventScroll: true }); }
+    if (routed && to && !app.contains(document.activeElement)) land(to);
     routed = true;
   }
   function openView() {
     if (app.dataset.view === 'home') homeY = window.scrollY;
     app.dataset.view = ''; document.body.classList.remove('home');
     app.dataset.ok = '1';
-    stopAudio(); clearDiagrams(); stop3D(); notice('');
+    stopAudio(); clearDiagrams(); stop3D(); notice(''); say(''); if (skip) skip.inert = false;
     document.body.classList.remove('figmax'); try { if (document.fullscreenElement) document.exitFullscreen().catch(() => { }); } catch (e) { }
     const h = location.hash.replace(/^#\/?/, '');
     const [a, b] = h.split('/');
@@ -199,11 +208,13 @@
       try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch (e) { }
       const urls = b.dataset.save === 'f' ? filmURLs() : audioURLs(b.dataset.save), c = await caches.open(AUD_CACHE); let done = 0, failed = 0;
       const todo = []; for (const u of urls) { if (await c.match(u)) done++; else todo.push(u); }
-      const step = () => { bar.style.width = (done / urls.length * 100) + '%'; txt.textContent = `Saving: ${done} of ${urls.length}`; };
+      let quarter = -1; // spoken at each quarter, not for every file
+      const step = () => { bar.style.width = (done / urls.length * 100) + '%'; txt.textContent = `Saving: ${done} of ${urls.length}`; const q = Math.floor(4 * done / urls.length); if (q > quarter && q < 4) say(txt.textContent); quarter = Math.max(q, quarter); };
       step();
       const worker = async () => { while (todo.length) { const u = todo.shift(); try { const r = await fetch(u, { cache: 'no-store' }); if (r.ok) { await c.put(u, r); done++; } else failed++; } catch (e) { failed++; } step(); } };
       await Promise.all([worker(), worker(), worker(), worker()]);
       if (failed) txt.textContent = `${failed} files could not be saved. Check the connection and tap again.`; else await show();
+      say(txt.textContent);
       app.querySelectorAll('[data-save]').forEach(x => x.disabled = false);
     });
   }
@@ -250,7 +261,11 @@
         <div class="row"><button class="btn small" id="greset">Start again</button></div>
       </div>`;
       app.querySelectorAll('.chip').forEach(b => b.onclick = () => { st[b.dataset.g] = b.dataset.v; try { localStorage.setItem('cqb-grade-v1', JSON.stringify(st)); } catch (e) { } update(); });
-      $('#greset').onclick = () => { st = {}; try { localStorage.removeItem('cqb-grade-v1'); } catch (e) { } update(); };
+      $('#greset').onclick = e => {
+        const b = e.currentTarget, rest = () => { clearTimeout(b.armT); delete b.dataset.arm; b.textContent = 'Start again'; };
+        if (b.dataset.arm) { rest(); st = {}; try { localStorage.removeItem('cqb-grade-v1'); } catch (er) { } update(); }
+        else { b.dataset.arm = '1'; b.textContent = 'Tap again to clear'; b.armT = setTimeout(rest, 3000); }
+      };
     }
     render();
   }
@@ -400,6 +415,7 @@
     const strip = () => getComputedStyle(rail).flexDirection === 'row';
     // keep the chosen phase in sight in the list without moving the page
     const reveal = () => { const b = $('.ph[aria-selected="true"]', rail); if (!b) return; const r = rail.getBoundingClientRect(), c = b.getBoundingClientRect(); if (strip()) rail.scrollLeft += c.left - r.left - (r.width - c.width) / 2; else if (c.top < r.top || c.bottom > r.bottom) rail.scrollTop += c.top - r.top - (r.height - c.height) / 2; };
+    let sayT = 0;
     function draw(animate) {
       const words = terms(), find = searching();
       const found = find ? GROUPS.filter(g => g.full).map(g => ({ g, rows: g.full.filter(passes).map(l => { const m = match(l, g, words); return m && { l, hit: m.hit }; }).filter(Boolean) })) : [];
@@ -410,6 +426,8 @@
           <span class="ring"><b>${g.n}</b></span><span class="ph-name">${esc(g.name)}</span><span class="ph-sub">${sub}</span></button>`;
       }).join('');
       panel.innerHTML = find ? searchPanel(found, words) : phasePanel(current());
+      // Announce the number of results once typing pauses, not the whole list on every key.
+      clearTimeout(sayT); if (find) { const n = found.reduce((a, f) => a + f.rows.length, 0); sayT = setTimeout(() => { if (sec.isConnected) say(n ? `${n} ${n === 1 ? 'lesson' : 'lessons'} found` : 'No lessons found'); }, 600); } else say('');
       panel.classList.remove('enter'); if (animate && !reduce) { void panel.offsetWidth; panel.classList.add('enter'); }
       sec.querySelectorAll('.ix-chips button').forEach(b => b.setAttribute('aria-pressed', b.dataset.f === ix.f));
       $('.ix-select', sec).value = ix.f;
@@ -493,7 +511,7 @@
       </div>
       <div class="ix-body">
         <div class="ix-rail" role="tablist" aria-label="Phases" aria-orientation="vertical"></div>
-        <div class="ix-panel" role="tabpanel" aria-live="polite"></div>
+        <div class="ix-panel" role="tabpanel"></div>
       </div>
     </section>
 
@@ -586,14 +604,14 @@
   function annexView(id) {
     if (id === 'E') {
       const C = DATA.cases || [];
-      app.innerHTML = `<div class="annexv"><div class="ptop"><a class="back" href="#/">Course</a><div class="ptitle">Annex E: Case studies</div></div>
+      app.innerHTML = `<div class="annexv"><div class="ptop"><a class="back" href="#/">Course</a><h1 class="ptitle">Annex E: Case studies</h1></div>
         ${emblem('memento', 'pg-em')}
         <p class="sub">Six operations from the 21st century, each told as a short narrated briefing: the situation, what happened and the lessons for your training.</p>
         <ol class="lessons">${C.map(l => `<li class="${prog.done[l.id] ? 'done' : ''}"><a href="#/lesson/${l.id}"><span class="lid">${l.id}</span><span class="lt">${esc(l.title)}</span><span class="st">${prog.done[l.id] ? 'Done' : l.when}</span></a></li>`).join('')}</ol></div>`;
       return;
     }
     const R = DATA.refs && DATA.refs[id]; if (!R) { location.hash = '#/'; return; }
-    app.innerHTML = `<div class="annexv"><div class="ptop"><a class="back" href="#/">Course</a><div class="ptitle">Annex ${id}: ${esc(R.title)}</div><button class="btn small" onclick="window.print()">Print</button></div>
+    app.innerHTML = `<div class="annexv"><div class="ptop"><a class="back" href="#/">Course</a><h1 class="ptitle">Annex ${id}: ${esc(R.title)}</h1><button class="btn small" onclick="window.print()">Print</button></div>
       ${emblem(ANNEX_EMBLEM[id], 'pg-em')}
       <p class="sub">${esc(R.intro)}</p>
       ${R.groups.map(g => `<section class="refg"><h2>${esc(g.h)}</h2>${g.note ? `<p class="sub">${esc(g.note)}</p>` : ''}<table class="reft"><tbody>${g.items.map(it => `<tr><th scope="row">${esc(it[0])}</th><td>${esc(it[1])}</td>${it[2] !== undefined ? `<td class="q">Priority ${esc(it[2])}</td>` : ''}</tr>`).join('')}</tbody></table></section>`).join('')}
@@ -625,7 +643,7 @@
     <div class="player">
       <div class="ptop">
         <a class="back" href="${lesson.phase === 'E' ? '#/annex/E' : '#/'}">${lesson.phase === 'E' ? 'Case studies' : 'Course'}</a>
-        <div class="ptitle"><span class="lid">${lesson.num || lesson.id}</span> ${esc(lesson.title)}</div>
+        <h1 class="ptitle"><span class="lid">${lesson.num || lesson.id}</span> ${esc(lesson.title)}</h1>
         <div class="dots" role="group" aria-label="Scenes">${lesson.scenes.map((s, i) => `<button class="dot" data-i="${i}" aria-label="Scene ${i + 1}: ${esc(s.h)}"></button>`).join('')}</div>
         <div class="lacts" role="group" aria-label="Lesson options">
           <button class="lb" id="lexplore" aria-pressed="${explore}">Explore freely</button>
@@ -844,7 +862,7 @@
       else finish();
     }
     // Dialogs: everything behind is inert while one is open, so focus stays inside. Escape closes it (see onkeydown).
-    const behind = on => [...$('.player', app).children].forEach(x => { if (!x.classList.contains('overlay')) x.inert = on; });
+    const behind = on => { [...$('.player', app).children].forEach(x => { if (!x.classList.contains('overlay')) x.inert = on; }); if (skip) skip.inert = on; };
     function openDialog(html) {
       const max = $('.fig.max .fsb', app); if (max) max.click(); // the expanded picture would cover the dialog
       const ov = $('.overlay', app); ov.innerHTML = html; ov.hidden = false; behind(true);
@@ -947,7 +965,7 @@
     function q() {
       const x = Q[qi];
       app.innerHTML = `<div class="testv">
-        <div class="ptop"><a class="back" href="#/">Course</a><div class="ptitle">Phase ${n} gate test</div><div class="tcount">${qi + 1} / ${Q.length}</div></div>
+        <div class="ptop"><a class="back" href="#/">Course</a><h1 class="ptitle">Phase ${n} gate test</h1><div class="tcount">${qi + 1} / ${Q.length}</div></div>
         <div class="pbar t"><span style="width:${100 * qi / Q.length}%"></span></div>
         ${emblem(EMBLEM[n], 'tv-em')}
         <h2>${esc(x.q)}</h2>
@@ -964,7 +982,7 @@
       const pass = score >= PASS;
       prog.tests = prog.tests || {}; prog.tests[n] = { best: Math.max(score, (prog.tests[n] && prog.tests[n].best) || 0), last: score }; save();
       app.innerHTML = `<div class="testv">
-        <div class="ptop"><a class="back" href="#/">Course</a><div class="ptitle">Phase ${n} gate test</div></div>
+        <div class="ptop"><a class="back" href="#/">Course</a><h1 class="ptitle">Phase ${n} gate test</h1></div>
         <div class="result ${pass ? 'pass' : 'fail'}">${emblem(pass ? EMBLEM[n] : 'memento', 'res-em')}<div class="big">${score}<span>/${Q.length}</span></div>
         <p>${pass ? `Gate passed. Complete the practical checks for phase ${n} before moving on.` : `Gate not passed. You need ${PASS}. Review the lessons below, then try again.`}</p></div>
         ${wrong.length ? `<h3>Review</h3><ul class="review">${wrong.map(i => `<li><p>${esc(Q[i].q)}</p><p class="right">${esc(Q[i].o[Q[i].a])}</p></li>`).join('')}</ul>` : ''}
