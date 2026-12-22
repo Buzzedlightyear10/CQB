@@ -27,6 +27,7 @@ html{background:var(--ground);color:var(--ink);font:16px/1.55 var(--body);-webki
 body{margin:0;min-height:100vh}
 a{color:inherit}
 :focus-visible{outline:2px solid var(--yellow);outline-offset:2px}
+.ptitle:focus,h1:focus{outline:0} /* titles take focus when a page opens; they are not controls */
 h1,h2,h3{font-family:var(--disp);font-weight:700;line-height:1.05;margin:0;letter-spacing:.005em}
 #app{max-width:1080px;margin:0 auto;padding:0 18px 60px}
 
@@ -270,9 +271,11 @@ html{overflow-x:clip}
 .back:hover{color:var(--ink)}
 .ptitle{font:700 20px var(--disp);flex:1;min-width:200px}
 .dots{display:flex;gap:6px}
-.dot{width:26px;height:8px;border-radius:4px;border:0;background:var(--panel);cursor:pointer;padding:0}
-.dot.seen{background:rgba(90,169,230,.45)}
-.dot.cur{background:var(--blue)}
+/* A thin bar to look at, a taller button to press. */
+.dot{width:26px;height:28px;border:0;background:none;cursor:pointer;padding:0}
+.dot::before{content:"";display:block;height:8px;border-radius:4px;background:var(--panel)}
+.dot.seen::before{background:rgba(90,169,230,.45)}
+.dot.cur::before{background:var(--blue)}
 .stage{display:grid;gap:18px;padding-top:16px}
 .fig{border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .fig{position:relative}
