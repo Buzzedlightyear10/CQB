@@ -104,11 +104,18 @@
   }
   ['pointerdown', 'touchend', 'click', 'keydown'].forEach(ev => document.addEventListener(ev, unlock, { capture: true }));
   // Fallback: the device's own voice reads the narration if the recorded clip cannot play.
-  function speak(text, onend) {
+  // Hindi needs a Hindi voice on the device itself: online voices fail with no signal.
+  function deviceVoiceFor(lang) {
+    try { return speechSynthesis.getVoices().find(v => v.localService && v.lang.toLowerCase().startsWith(lang)) || null; } catch (e) { return null; }
+  }
+  try { if (window.speechSynthesis) speechSynthesis.getVoices(); } catch (e) { }
+  function speak(text, onend, lang = 'en') {
     if (!window.speechSynthesis) return false;
+    const v = deviceVoiceFor(lang === 'hi' ? 'hi' : 'en-gb') || deviceVoiceFor(lang);
+    if (lang === 'hi' && !v) return false;
     try {
       speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(text); u.rate = rate; u.lang = 'en-GB';
+      const u = new SpeechSynthesisUtterance(text); u.rate = rate; u.lang = lang === 'hi' ? 'hi-IN' : 'en-GB'; if (v) u.voice = v;
       u.onend = onend; speechSynthesis.speak(u); return true;
     } catch (e) { return false; }
   }
@@ -147,11 +154,24 @@
   const AUD_CACHE = 'cqb-audio-v1';
   function filmURLs() { const out = []; for (const p of DATA.phases) for (const l of (p.full || [])) for (const s of l.scenes) if (s.film) out.push(new URL(s.film, location.href).href); for (const l of (DATA.cases || [])) for (const s of l.scenes) if (s.film) out.push(new URL(s.film, location.href).href); return out; }
   function audioURLs(lang) { return Object.entries(AUDIO).filter(([k, v]) => typeof v === 'string' && v.startsWith('a/') && lang.includes(k.startsWith('hi:') ? 'h' : 'e')).map(([, v]) => new URL(v, location.href).href); }
-  async function countSaved(urls) { try { const c = await caches.open(AUD_CACHE); let n = 0; for (const u of urls) if (await c.match(u)) n++; return n; } catch (e) { return -1; } }
+  // true or false for a website narration file; null where saving does not apply.
+  async function isSaved(path) { if (!DATA.web || !String(path).startsWith('a/')) return null; try { return !!(await (await caches.open(AUD_CACHE)).match(new URL(path, location.href).href)); } catch (e) { return null; } }
+  // What is saved, part by part: English, Hindi and films.
+  async function savedParts() {
+    const have = new Set((await (await caches.open(AUD_CACHE)).keys()).map(r => r.url));
+    return [HAS_EN && ['English', audioURLs('e')], HAS_HI && ['Hindi', audioURLs('h')], DATA.filmMB && ['Films', filmURLs()]].filter(Boolean)
+      .map(([name, urls]) => ({ name, total: urls.length, n: urls.filter(u => have.has(u)).length }));
+  }
   async function offlinePanel() {
     const bar = $('#offbar'), txt = $('#offtxt'); if (!bar) return;
     if (!('caches' in window) || !('serviceWorker' in navigator)) { txt.textContent = 'This browser cannot save the course for offline use.'; return; }
-    const show = async () => { const all = audioURLs('eh'), n = await countSaved(all); if (n < 0) { txt.textContent = 'Saving is not available here.'; return; } bar.style.width = (n / all.length * 100) + '%'; txt.textContent = n === all.length ? 'Everything is saved on this phone.' : `${n} of ${all.length} narration files saved`; };
+    const show = async () => {
+      let parts; try { parts = await savedParts(); } catch (e) { txt.textContent = 'Saving is not available here.'; return; }
+      const sum = k => parts.reduce((t, p) => t + p[k], 0);
+      bar.style.width = (sum('n') / sum('total') * 100) + '%';
+      txt.textContent = parts.every(p => p.n === p.total) ? 'Everything is saved on this device.'
+        : parts.map(p => `${p.name}: ${p.n === p.total ? 'saved' : p.n ? `${p.n} of ${p.total} saved` : 'not saved'}`).join('. ') + '.';
+    };
     show();
     app.querySelectorAll('[data-save]').forEach(b => b.onclick = async () => {
       app.querySelectorAll('[data-save]').forEach(x => x.disabled = true);
@@ -162,7 +182,7 @@
       step();
       const worker = async () => { while (todo.length) { const u = todo.shift(); try { const r = await fetch(u, { cache: 'no-store' }); if (r.ok) { await c.put(u, r); done++; } else failed++; } catch (e) { failed++; } step(); } };
       await Promise.all([worker(), worker(), worker(), worker()]);
-      txt.textContent = failed ? `${failed} files could not be saved. Check the connection and tap again.` : 'Saved. The course now works on this phone with no signal.';
+      if (failed) txt.textContent = `${failed} files could not be saved. Check the connection and tap again.`; else await show();
       app.querySelectorAll('[data-save]').forEach(x => x.disabled = false);
     });
   }
@@ -270,7 +290,7 @@
 
     ${DATA.web ? `<section class="block offl">
       <h2>Use it offline</h2>
-      <p class="sub">Save the narration on this phone once, while you have a connection. After that the whole course works with no signal. On an iPhone, add it to the Home Screen first (Share, then Add to Home Screen) so the saved files are kept. On Android, use the browser menu, then Install app.</p>
+      <p class="sub">Save the narration you use, and the films if you want them, once while you have a connection. What you save then works with no signal. On an iPhone, add it to the Home Screen first (Share, then Add to Home Screen) so the saved files are kept. On Android, use the browser menu, then Install app.</p>
       <div class="row">${HAS_EN ? '<button class="btn" data-save="e">Save English</button>' : ''}${HAS_HI ? '<button class="btn" data-save="h">Save Hindi</button>' : ''}${HAS_EN && HAS_HI ? '<button class="btn" data-save="eh">Save both</button>' : ''}${DATA.filmMB ? `<button class="btn" data-save="f">Save films (${DATA.filmMB} MB)</button>` : ''}</div>
       <div class="kbar"><div class="kprog"><div id="offbar" style="width:0%"></div></div><span id="offtxt">Checking…</span></div>
     </section>` : ''}
@@ -557,15 +577,21 @@
         return;
       }
       setPlaying(true);
-      const text = sc0.n;
+      const text = useHi && sc0.nh ? sc0.nh : sc0.n;
+      let fellBack = false;
       const deviceVoice = () => {
-        notice('Recorded narration could not play here. Using your device voice instead.');
-        let el = 0; const dur = text.split(' ').length / 2.6 / rate * 1000;
-        timer = setInterval(() => { el += 200; highlight(el / dur); }, 200);
-        if (!speak(text, () => { if (timer) { clearInterval(timer); timer = null; } sceneEnded(); })) { clearInterval(timer); timer = null; setPlaying(false); notice('Sound is blocked here. Open the file in Chrome or Safari.'); }
+        if (fellBack) return; fellBack = true; // the error event and play() both report the same failure
+        const dur = text.split(' ').length / 2.6 / rate * 1000; let el = 0;
+        startSync('timer', dur);
+        const spoken = speak(text, () => { if (timer) { clearInterval(timer); timer = null; } sceneEnded(); }, useHi ? 'hi' : 'en');
+        // With no suitable voice, run the scene on a reading timer so the lesson still moves on.
+        const tm = timer = setInterval(() => { el += 200; highlight(el / dur); if (!spoken && el >= dur) { clearInterval(timer); timer = null; sceneEnded(); } }, 200);
+        const how = spoken ? 'Using your device voice instead.' : 'Showing the text instead.';
+        notice('Recorded narration could not play here. ' + how);
+        isSaved(AUDIO[key]).then(saved => { if (saved === false && timer === tm) notice(`${useHi ? 'Hindi' : 'English'} narration is not saved on this device. ${how} You can save it from the course page.`); });
       };
       if (c) {
-        if (audio.dataset.k !== key) { audio.src = c; audio.dataset.k = key; }
+        if (audio.dataset.k !== key || audio.error) { audio.src = c; audio.dataset.k = key; }
         audio.playbackRate = rate; audio.muted = false; audio.volume = 1;
         audio.ontimeupdate = () => { const D = clipDur(); if (D) highlight(audio.currentTime / D); };
         audio.onended = sceneEnded;
