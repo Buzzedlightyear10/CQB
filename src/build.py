@@ -202,6 +202,8 @@ data['desktop'] = bool(os.environ.get('DESKTOP'))
 data['langs'] = LANGS
 html = open('template.html').read()
 for k, v in fonts.items(): html = html.replace(k, _b64(v))
+# Emblem artwork: each art-<name>.webp becomes the CSS variable --art-<name>.
+html = html.replace('__ART__', ''.join(f'  --art-{p[4:-5]}:url(data:image/webp;base64,{_b64(p)});\n' for p in sorted(glob.glob('art-*.webp'))))
 import base64 as _b64
 _nph = len([p for p in phases if p.get('full')]); _nls = sum(len(p.get('full') or []) for p in phases)
 html = html.replace('__COVER__', 'data:image/jpeg;base64,' + _b64.b64encode(open('cover.jpg','rb').read()).decode()).replace('__NPH__', str(_nph)).replace('__NLS__', str(_nls))
