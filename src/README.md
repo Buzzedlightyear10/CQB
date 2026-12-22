@@ -22,6 +22,7 @@ Everything needed to rebuild the course at https://buzzedlightyear10.github.io/C
 | `m3.py` | Multi-storey 3D scenes |
 | `doctrine.py`, `fixes.py`, `wallcheck*.py` | Automatic entry choreography (pie, corners, L) and path fixes |
 | `beats.py`, `callouts.py`, `timing.py` | Keep each animation in step with its narration |
+| `font-*.woff2`, `font-LICENSE.txt` | Home page fonts (Bebas Neue and Barlow, SIL Open Font License) |
 | `art-*.webp` | Emblem artwork (white on transparent; `flag` has its own colour). The app picks them by name |
 | `sw_template.js`, `icon-*.png`, `cover.jpg`, `hero.jpg` | Offline app (service worker), icons, the opening screen photo and the home page photo |
 | `audio_d/`, `audio_hi/` | Original narration, English (`bm_daniel`) and Hindi (`hm_psi`) |

@@ -8,6 +8,9 @@ fonts = {
  '__PLEX400__': glob.glob('fontsource-ibm*/files/ibm-plex-sans-latin-400-normal.woff2')[0],
  '__PLEX500__': glob.glob('fontsource-ibm*/files/ibm-plex-sans-latin-500-normal.woff2')[0],
  '__PLEX600__': glob.glob('fontsource-ibm*/files/ibm-plex-sans-latin-600-normal.woff2')[0],
+ '__BEBAS400__': 'font-bebas-neue-400.woff2',
+ '__BARLOW400__': 'font-barlow-400.woff2',
+ '__BARLOW600__': 'font-barlow-600.woff2',
 }
 ph, cases, refs = lessons_all.load()
 only = [int(x) for x in os.environ.get('PHASES', '').split(',') if x] or sorted(ph)
