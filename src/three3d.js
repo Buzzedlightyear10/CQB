@@ -991,7 +991,7 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     el.addEventListener('wheel', e => { e.preventDefault(); free = true; view.r = clamp(view.r * (1 + Math.sign(e.deltaY) * 0.1), 4, 90); }, { passive: false });
     // resize
     const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    function size2() { const w = host.clientWidth || 480, mx = host.closest && host.closest('.fig.max'), h = mx ? Math.max(160, stage.clientHeight || Math.round(w * 0.625)) : Math.round(w * 0.625); renderer.setSize(w, h, false); el.style.width = w + 'px'; el.style.height = h + 'px'; cam.aspect = w / h; cam.updateProjectionMatrix(); }
+    function size2() { const w = host.clientWidth || 480, mx = host.closest && host.closest('.fig.max'), h = mx ? Math.max(160, stage.clientHeight || Math.round(w * 0.625)) : Math.min(Math.round(w * 0.625), innerWidth >= 900 && host.closest && host.closest('.player') ? Math.max(260, innerHeight - 484) : 1e4); /* on a laptop the whole display stays above the control deck */ renderer.setSize(w, h, false); el.style.width = w + 'px'; el.style.height = h + 'px'; cam.aspect = w / h; cam.updateProjectionMatrix(); }
     size2(); const ro = new ResizeObserver(size2); ro.observe(host); ro.observe(stage); window.addEventListener('resize', size2);
     let rich = true, pace = 16, seen = 0, post = null; try { rich = sessionStorage.getItem('cqb-lite') !== '1'; } catch (e) { } if (rich) { try { post = finisher(renderer); } catch (e) { console.warn(e); } }
     const t0 = performance.now(); let raf = 0, lastF = 0;

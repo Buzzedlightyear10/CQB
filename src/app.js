@@ -127,7 +127,7 @@
   function notice(msg) {
     let n = document.getElementById('snd'); if (!n) { n = document.createElement('div'); n.id = 'snd'; n.setAttribute('role', 'status'); document.body.appendChild(n); }
     // In a lesson on a phone the message docks above the controls, and the page leaves room for it.
-    const dock = !!msg && !!$('.player', app); n.classList.toggle('dock', dock); document.body.classList.toggle('noticed', dock);
+    const dock = !!msg && !!$('.player', app); n.classList.toggle('dock', dock); if (dock) n.style.setProperty('--deck', $('.controls', app).offsetHeight + 'px'); document.body.classList.toggle('noticed', dock);
     n.textContent = msg; n.hidden = !msg;
   }
   // Tell screen readers something that is only shown, without moving focus.
@@ -147,6 +147,7 @@
     const h = $('.ptitle, .kit h1', app);
     document.title = h ? `${h.textContent.trim()} · CQB Training` : SITE;
     const to = h || $('.hh h1', app);
+    // Checked after the view is drawn on purpose: a view that has placed focus itself (a test question) keeps it.
     if (routed && to && !app.contains(document.activeElement)) land(to);
     routed = true;
   }
@@ -335,6 +336,46 @@
   const ANNEX_EMBLEM = { A: 'boar', B: 'operator', C: 'nvg', D: 'spartan', E: 'memento', F: 'arrows' };
   const emblem = (name, cls) => name ? `<i class="em ${name === 'flag' ? 'em-colour ' : ''}${cls}" style="--em:var(--art-${name})" aria-hidden="true"></i>` : '';
 
+  // ---- challenge coins ----
+  // One for each phase, earned by passing its gate test. Real edges: a stack of discs between two faces.
+  const coin3 = g => { const t = prog.tests && prog.tests[g.n], Q = DATA.tests[g.n]; return `<span class="c3">${[-4, -3, -2, -1, 0, 1, 2, 3, 4].map(z => `<i class="ce" style="--z:${z}"></i>`).join('')}<span class="cb"><span><b>${g.n}</b>${t ? `${Math.min(t.best, Q.length)} of ${Q.length}` : ''}</span></span><span class="cf"><span><i class="em" style="--em:var(--art-${EMBLEM[g.n]})"></i></span></span></span>`; };
+  const rackCoin = g => passed(g.n)
+    ? `<li><button type="button" class="coin got" data-tilt="16" aria-pressed="false" aria-label="Phase ${g.n}, ${esc(g.name)}: coin earned. Turn it over"><span class="pit" aria-hidden="true">${coin3(g)}</span><span class="coin-n">${esc(g.name)}</span></button></li>`
+    : `<li><a class="coin" href="#/test/${g.n}" aria-label="Phase ${g.n}, ${esc(g.name)}: take the gate test to earn this coin"><span class="pit" aria-hidden="true">${emblem(EMBLEM[g.n], '')}</span><span class="coin-n">${esc(g.name)}</span></a></li>`;
+  app.addEventListener('click', e => { const c = e.target.closest('.coin.got'); if (!c) return; const on = c.getAttribute('aria-pressed') !== 'true'; c.classList.add('flip'); c.setAttribute('aria-pressed', on); setTimeout(() => c.classList.remove('flip'), 800); });
+
+  // ---- things that lean toward the pointer ----
+  const finePointer = !reduce && window.matchMedia && matchMedia('(hover:hover) and (pointer:fine)').matches;
+  if (finePointer) {
+    let held = null; const drop = () => { if (held) { held.style.removeProperty('--rx'); held.style.removeProperty('--ry'); held = null; } };
+    app.addEventListener('pointermove', e => {
+      const el = e.target.closest('.lc,.annex li>a,.gatecard,.coin.got'); if (el !== held) drop(); if (!el || el.classList.contains('flip')) return; held = el;
+      const r = el.getBoundingClientRect(), a = +(el.dataset.tilt || Math.min(7, 1700 / r.width));
+      el.style.setProperty('--ry', ((e.clientX - r.left) / r.width - 0.5) * 2 * a + 'deg'); el.style.setProperty('--rx', (0.5 - (e.clientY - r.top) / r.height) * 2 * a + 'deg');
+    });
+    app.addEventListener('pointerleave', drop);
+  }
+  // A light tap in the hand on phones that can do it.
+  if (!reduce && navigator.vibrate) document.addEventListener('click', e => { if (document.documentElement.classList.contains('m') && e.target.closest('button,.btn,.hh-go,.lc,.gatecard')) try { navigator.vibrate(8); } catch (er) { } });
+
+  // The torch on the home page: sweeps in once, then follows the pointer. The title's shadow falls away from it.
+  function torch(hh) {
+    const rest = () => innerWidth < 760 ? [0.62, 0.52] : [0.72, 0.5], h1 = $('h1', hh);
+    let [x, y] = reduce ? rest() : [-0.15, 0.2], [tx, ty] = rest(), raf = 0, last = 0;
+    const draw = () => {
+      const r = hh.getBoundingClientRect(), t = h1.getBoundingClientRect(), px = x * r.width, py = y * r.height;
+      const dx = t.left - r.left + t.width / 2 - px, dy = t.top - r.top + t.height / 2 - py, d = Math.hypot(dx, dy) || 1, k = Math.min(1, d / 260) * (innerWidth < 760 ? 0.5 : 1);
+      for (const [n, v] of [['--mx', px + 'px'], ['--my', py + 'px'], ['--sx', (dx / d * k).toFixed(3)], ['--sy', (dy / d * k).toFixed(3)]]) hh.style.setProperty(n, v);
+    };
+    // Eased by the clock, not by the frame, so it keeps up on slow phones too.
+    const step = now => { raf = 0; if (!hh.isConnected) return; const f = reduce ? 1 : 1 - Math.exp(-Math.min(100, last ? now - last : 16) / 210); last = now; x += (tx - x) * f; y += (ty - y) * f; draw(); if (Math.abs(tx - x) + Math.abs(ty - y) > 0.002) raf = requestAnimationFrame(step); else last = 0; };
+    const go = (a, b) => { tx = a; ty = b; if (!raf) raf = requestAnimationFrame(step); };
+    const at = e => { const r = hh.getBoundingClientRect(); go((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); };
+    hh.addEventListener('pointermove', at, { passive: true }); hh.addEventListener('pointerdown', at, { passive: true });
+    hh.addEventListener('pointerleave', () => go(...rest()));
+    draw(); go(...rest());
+  }
+
   // ---- home ----
   const CASES = DATA.cases || [];
   // What the course index lists: every phase, then the case studies.
@@ -385,7 +426,7 @@
     return `<div class="pn-top">${emblem(EMBLEM[g.n], 'pn-em')}
       <header class="pn-head">
         <span class="pn-n" aria-hidden="true">${g.n === 'E' ? 'E' : String(g.n).padStart(2, '0')}</span>
-        <div><p class="pn-kicker">${g.n === 'E' ? 'Annex E' : `Phase ${g.n} · ${g.weeks} weeks`}</p><h3>${esc(g.name)}</h3></div>
+        <div><p class="pn-kicker">${g.n === 'E' ? 'Annex E' : `Phase ${g.n}, ${g.weeks} weeks`}</p><h3>${esc(g.name)}</h3></div>
       </header>
       <p class="pn-aim">${esc(g.aim)}</p>
       ${built ? `<div class="pn-prog"><div class="kprog"><div style="width:${total ? 100 * d / total : 0}%"></div></div><span>${d} of ${total} done</span>${d && undone ? `<a class="btn small primary" href="#/lesson/${undone.id}">Continue</a>` : ''}</div>` : '<p><span class="tag soon">Coming in a later stage</span></p>'}
@@ -483,9 +524,10 @@
     app.innerHTML = `
     <header class="hh">
       <div class="hh-art" aria-hidden="true"><i class="beam"></i><div class="ops"><i class="eye" style="left:23.7%;top:68.1%"></i><i class="eye" style="left:33%;top:67.4%"></i><i class="eye late" style="left:63.4%;top:74.1%"></i><i class="eye late" style="left:72.4%;top:73.7%"></i></div></div>
+      <div class="hh-wall" aria-hidden="true"></div><div class="hh-torch" aria-hidden="true"></div>
       <div class="hh-in">
         <div class="hh-top">
-          <p class="kicker">${DATA.phases.length} phases · ${weeks} weeks · ${ALL.length} narrated lessons</p>
+          <p class="kicker">${DATA.phases.length} phases, ${weeks} weeks, ${ALL.length} narrated lessons</p>
           <h1>Close Quarter <span>Battle</span></h1>
           <p class="lede">${esc(DATA.sub)}. Built for trainees with no experience at all.</p>
         </div>
@@ -496,7 +538,7 @@
             <button class="btn" id="intro">Play the introduction</button>
             <a class="btn" href="#/kit">Mission checklist</a>
           </div>
-          <div class="hh-prog"><div class="kprog"><div style="width:${100 * doneCount / ALL.length}%"></div></div><p><b>${doneCount}</b> of ${ALL.length} lessons done · <b>${gates}</b> of ${BUILT.length} gates passed</p></div>
+          <div class="hh-prog"><div class="sticks" aria-hidden="true">${BUILT.map(p => `<i class="${passed(p.n) ? 'on' : ''}" style="--p:${doneIn(p) / p.full.length}"></i>`).join('')}</div><p><b>${doneCount}</b> of ${ALL.length} lessons done, <b>${gates}</b> of ${BUILT.length} gates passed</p></div>
         </div>
       </div>
     </header>
@@ -515,11 +557,17 @@
       </div>
     </section>
 
+    <section class="rack">
+      <h2>Challenge coins</h2>
+      <p class="sub">${gates ? `You have earned ${gates} of ${BUILT.length}. Press a coin to turn it over.` : 'Pass a phase’s gate test to earn its coin.'}</p>
+      <ul class="rack-tray">${BUILT.map(rackCoin).join('')}</ul>
+    </section>
+
     <section class="block learn">
       <div>
         <h2>How every skill is learned</h2>
         <p class="sub">Nothing goes live until it has passed every step below, first by day, then at night.</p>
-        <ol class="ladder">${DATA.ladder.map((s, i) => `<li><span class="lnum">${i + 1}</span>${esc(s)}</li>`).join('')}</ol>
+        <ol class="ladder">${DATA.ladder.map((s, i) => `<li style="--n:${i}"><span class="lnum">${i + 1}</span>${esc(s)}</li>`).join('')}</ol>
       </div>
       <div>
         <figure class="hero-fig"><div class="vt hv" role="group" aria-label="View" hidden><button class="vtb" data-v="2d" aria-pressed="true">Plan</button><button class="vtb" data-v="3d" aria-pressed="false">3D</button></div>${svg('hero')}<div class="view3d" hidden></div><figcaption>Slicing the pie: the operator clears the room in thin slices before entering. The threat in the hidden area appears only when the blue wedge reaches him.</figcaption></figure>
@@ -558,7 +606,7 @@
       <p class="fine">Skeleton and heart artwork by gosongpasir.</p>
       <button class="btn small" id="reset">Clear my progress</button>
     </section>`;
-    courseIndex($('.ix', app));
+    courseIndex($('.ix', app)); torch($('.hh', app));
     app.querySelectorAll('[data-jump]').forEach(b => b.onclick = () => $(b.dataset.jump, app).scrollIntoView({ behavior: reduce ? 'auto' : 'smooth' }));
     mountDiagram($('.hero-fig svg', app), 'hero', 3);
     (function heroView() {
@@ -667,6 +715,7 @@
         </div>
       </div>
       <div class="controls" role="toolbar" aria-label="Lesson controls">
+        <div class="ntrack" aria-hidden="true"><i></i></div>
         <button class="ctl" id="prev" aria-label="Previous scene"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
         <button class="ctl play" id="play" aria-label="Play"><svg viewBox="0 0 24 24" class="i-play"><path d="M7 4v16l13-8z"/></svg><svg viewBox="0 0 24 24" class="i-pause"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button>
         <button class="ctl" id="next" aria-label="Next scene"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
@@ -686,11 +735,12 @@
     const scrub = $('#ascrub');
     $('#async').onclick = () => { if (CLK.follow || !narrSrc) return; CLK.speed = 1; app.querySelectorAll('.sp').forEach(x => x.setAttribute('aria-pressed', x.dataset.s === '1')); attachFollow(); };
     scrub.oninput = () => { CLK.follow = null; CLK.t = +scrub.value; CLK.paused = true; pauseLabel(); };
-    const callEl = $('.callout');
+    const callEl = $('.callout'), track = $('.ntrack i', app);
     (function syncScrub() {
       if (!document.body.contains(scrub)) return;
       if (document.activeElement !== scrub) scrub.value = (CLK.t % loopLen).toFixed(2);
       const sc = lesson.scenes[si], C = callsNow(), sb = $('#async');
+      track.style.transform = `scaleX(${narrF() || 0})`;
       if (sb) { const on = !!CLK.follow; sb.hidden = explore || !narrActive() || !sc.beats; if (sb.getAttribute('aria-pressed') !== String(on)) { sb.setAttribute('aria-pressed', on); sb.textContent = on ? 'In sync' : 'Sync to narration'; } }
       if (C && C.length) { let f = CLK.follow ? narrF() : unwarp(beatsNow(), CLK.t % loopLen); const c = f == null ? null : C.find(x => f >= x[0] && f < x[1]);
         if (c) { if (callEl.textContent !== c[2]) callEl.textContent = c[2]; callEl.hidden = false; } else callEl.hidden = true; } else callEl.hidden = true;
@@ -771,7 +821,8 @@
       cap.innerHTML = sentences.map((x, k) => `<span data-k="${k}">${esc(x.trim())} </span>`).join('');
     }
     function show(i, autoplay) {
-      stopAudio();
+      stopAudio(); if (narrSrc) narrSrc = null;
+      const txt = $('.text', app); txt.classList.remove('in-next', 'in-prev'); if (i !== si) { void txt.offsetWidth; txt.classList.add(i > si ? 'in-next' : 'in-prev'); }
       si = i; const s = lesson.scenes[i];
       clearDiagrams(); stop3D(); stopFilm(); CLK.reset(); CLK.paused = false; pauseLabel();
       loopLen = Math.max((s.m3 && s.m3.loop) || (s.s3 && s.s3.loop) || (s.s && s.s.loop) || 10, s.beats ? s.beats[s.beats.length - 1][1] + 0.1 : 0); $('#ascrub').max = loopLen;
@@ -983,8 +1034,8 @@
       prog.tests = prog.tests || {}; prog.tests[n] = { best: Math.max(score, (prog.tests[n] && prog.tests[n].best) || 0), last: score }; save();
       app.innerHTML = `<div class="testv">
         <div class="ptop"><a class="back" href="#/">Course</a><h1 class="ptitle">Phase ${n} gate test</h1></div>
-        <div class="result ${pass ? 'pass' : 'fail'}">${emblem(pass ? EMBLEM[n] : 'memento', 'res-em')}<div class="big">${score}<span>/${Q.length}</span></div>
-        <p>${pass ? `Gate passed. Complete the practical checks for phase ${n} before moving on.` : `Gate not passed. You need ${PASS}. Review the lessons below, then try again.`}</p></div>
+        <div class="result ${pass ? 'pass' : 'fail'}">${pass ? `<div class="coin3" aria-hidden="true">${coin3(BUILT.find(p => String(p.n) === String(n)))}</div>` : emblem('memento', 'res-em')}<div class="big">${score}<span>/${Q.length}</span></div>
+        <p>${pass ? `Gate passed. The phase ${n} coin is in your rack. Complete the practical checks for phase ${n} before moving on.` : `Gate not passed. You need ${PASS}. Review the lessons below, then try again.`}</p></div>
         ${wrong.length ? `<h3>Review</h3><ul class="review">${wrong.map(i => `<li><p>${esc(Q[i].q)}</p><p class="right">${esc(Q[i].o[Q[i].a])}</p></li>`).join('')}</ul>` : ''}
         <div class="row"><button class="btn primary" id="again">Take the test again</button><a class="btn" href="#/">Back to the course</a></div>
       </div>`;

@@ -17,6 +17,7 @@ Everything needed to rebuild the course at https://buzzedlightyear10.github.io/C
 | `hi1.py` … `hi13.py` | Hindi narration text, keyed `"<lesson>_<scene>"` |
 | `tts_text.py` | Welcome narration |
 | `app.js`, `template.html` | The app: pages, player, narration sync, Film view, offline saving |
+| `theme.css` | The look: colours, type, 3D keys and switches, challenge coins, the torch on the home page. Loaded after the base styles in `template.html` |
 | `diagrams.js` | 2D animated diagrams (plans, flows, cards, matrices, timing charts) |
 | `three3d.js`, `vendor/` | Live 3D view (three.js) |
 | `m3.py` | Multi-storey 3D scenes |
