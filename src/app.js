@@ -73,7 +73,10 @@
   const LANGS = DATA.langs || ['en', 'hi'];
   const HAS_EN = LANGS.includes('en');
   if (narr === 'en' && !HAS_EN) narr = HAS_HI ? 'hi' : 'off';
-  const NARR_LABEL = { en: '<span class="lg">Voice: </span>English', hi: '<span class="lg">Voice: </span>हिंदी', off: '<span class="lg">Voice: </span>Silent' };
+  const NARR_LABEL = { en: '<span class="lg">Voice: </span>English', hi: '<span class="lg">Voice: </span><span lang="hi">हिंदी</span>', off: '<span class="lg">Voice: </span>Silent' };
+  // Spoken names for the voice and speed buttons: they carry the current value.
+  const narrName = () => 'Voice: ' + { en: 'English', hi: 'Hindi (हिंदी)', off: 'Silent' }[narr];
+  const rateName = () => `Playback speed: ${rate}×`;
   try { if (DATA.mobile || matchMedia('(pointer:coarse)').matches) document.documentElement.classList.add('m'); } catch (e) { }
   function nextNarr() { const order = [HAS_EN && 'en', HAS_HI && 'hi', 'off'].filter(Boolean); narr = order[(order.indexOf(narr) + 1) % order.length]; try { localStorage.setItem('cqb-narr', narr); } catch (e) { } return narr; }
   const RATES = [0.75, 1, 1.25, 1.5];
@@ -123,15 +126,36 @@
   }
   function notice(msg) {
     let n = document.getElementById('snd'); if (!n) { n = document.createElement('div'); n.id = 'snd'; n.setAttribute('role', 'status'); document.body.appendChild(n); }
+    // In a lesson on a phone the message docks above the controls, and the page leaves room for it.
+    const dock = !!msg && !!$('.player', app); n.classList.toggle('dock', dock); if (dock) n.style.setProperty('--deck', $('.controls', app).offsetHeight + 'px'); document.body.classList.toggle('noticed', dock);
     n.textContent = msg; n.hidden = !msg;
   }
+  // Tell screen readers something that is only shown, without moving focus.
+  const say = msg => { const s = document.getElementById('say'); if (s) s.textContent = msg; };
+  // Focus a title or heading so reading carries on from there.
+  const land = (el, scroll) => { el.tabIndex = -1; el.focus({ preventScroll: !scroll }); };
+  // Skip link: past the page's header to what the page is for. A plain "#main" link would be taken for a route.
+  const skip = document.querySelector('.skip');
+  if (skip) skip.onclick = e => { e.preventDefault(); const el = ['.sh', '.ix > h2', '.testv h2', '.result', '.annexv .sub', '.kit .sub'].map(s => $(s, app)).find(Boolean); if (el) land(el, true); };
 
   // ---- router ----
+  const SITE = document.title;
+  let routed = false;
+  // Name the page after the view and, except on first load, move focus to its title so screen reader and keyboard users land there.
   function route() {
+    openView();
+    const h = $('.ptitle, .kit h1', app);
+    document.title = h ? `${h.textContent.trim()} · CQB Training` : SITE;
+    const to = h || $('.hh h1', app);
+    // Checked after the view is drawn on purpose: a view that has placed focus itself (a test question) keeps it.
+    if (routed && to && !app.contains(document.activeElement)) land(to);
+    routed = true;
+  }
+  function openView() {
     if (app.dataset.view === 'home') homeY = window.scrollY;
     app.dataset.view = ''; document.body.classList.remove('home');
     app.dataset.ok = '1';
-    stopAudio(); clearDiagrams(); stop3D(); notice('');
+    stopAudio(); clearDiagrams(); stop3D(); notice(''); say(''); if (skip) skip.inert = false;
     document.body.classList.remove('figmax'); try { if (document.fullscreenElement) document.exitFullscreen().catch(() => { }); } catch (e) { }
     const h = location.hash.replace(/^#\/?/, '');
     const [a, b] = h.split('/');
@@ -185,11 +209,13 @@
       try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch (e) { }
       const urls = b.dataset.save === 'f' ? filmURLs() : audioURLs(b.dataset.save), c = await caches.open(AUD_CACHE); let done = 0, failed = 0;
       const todo = []; for (const u of urls) { if (await c.match(u)) done++; else todo.push(u); }
-      const step = () => { bar.style.width = (done / urls.length * 100) + '%'; txt.textContent = `Saving: ${done} of ${urls.length}`; };
+      let quarter = -1; // spoken at each quarter, not for every file
+      const step = () => { bar.style.width = (done / urls.length * 100) + '%'; txt.textContent = `Saving: ${done} of ${urls.length}`; const q = Math.floor(4 * done / urls.length); if (q > quarter && q < 4) say(txt.textContent); quarter = Math.max(q, quarter); };
       step();
       const worker = async () => { while (todo.length) { const u = todo.shift(); try { const r = await fetch(u, { cache: 'no-store' }); if (r.ok) { await c.put(u, r); done++; } else failed++; } catch (e) { failed++; } step(); } };
       await Promise.all([worker(), worker(), worker(), worker()]);
       if (failed) txt.textContent = `${failed} files could not be saved. Check the connection and tap again.`; else await show();
+      say(txt.textContent);
       app.querySelectorAll('[data-save]').forEach(x => x.disabled = false);
     });
   }
@@ -207,29 +233,40 @@
     let st; try { st = JSON.parse(localStorage.getItem('cqb-grade-v1') || 'null'); } catch (e) { }
     if (!st) st = {};
     const lvl = () => { const out = G.params.map(p => { const o = p.opts.find(x => x[0] === st[p.id]); return o ? { p, o, l: o[2] } : null; }); return out; };
-    function render() {
+    function result() {
       const R = lvl(), done = R.every(Boolean);
       const worst = done ? Math.max(...R.map(r => r.l)) : 0, L = done ? G.levels[worst - 1] : null;
       const limits = done ? R.filter(r => r.l === worst).map(r => r.p.name) : [];
       const code = (st.rel || '?') + (st.cred || '?');
+      return { cls: 'gres' + (done ? ' lv' + worst : ''), html: done ? `<p class="gcode">Grade <b>${esc(code)}</b></p><h2>${esc(L.name)}</h2><p>${esc(L.what)}</p>
+            <p class="glim"><b>Limited by:</b> ${esc(limits.join(', '))}. Improve ${limits.length > 1 ? 'these' : 'this'} first to raise your awareness.</p>
+            <h3>Planning</h3><ul>${L.plan.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+            <h3>Execution</h3><ul>${L.exec.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`
+            : `<p>Answer all ${G.params.length} questions to see the grade, the level of situational awareness and what it means for the operation.</p>` };
+    }
+    // Choices change the page in place: redrawing it would lose keyboard focus and silence the live region.
+    function update() {
+      app.querySelectorAll('.chip').forEach(b => b.setAttribute('aria-pressed', st[b.dataset.g] === b.dataset.v));
+      const r = result(), out = $('.gres', app); out.className = r.cls; out.innerHTML = r.html;
+    }
+    function render() {
+      const r = result();
       app.innerHTML = `<div class="kit grade">
         <a class="back" href="#/">Course</a>
         ${emblem('overwatch', 'pg-em')}
         <h1>Intelligence grading</h1>
         <p class="sub">${esc(G.intro)}</p>
         ${G.params.map(p => `<fieldset class="kf"><legend>${esc(p.name)} <span class="kmulti">${esc(p.q)}</span></legend><div class="chips">${p.opts.map(o => `<button type="button" class="chip" data-g="${p.id}" data-v="${o[0]}" aria-pressed="${st[p.id] === o[0]}"><b>${esc(o[0].length <= 1 ? o[0] : '')}</b> ${esc(o[1])}</button>`).join('')}</div></fieldset>`).join('')}
-        <section class="gres ${done ? 'lv' + worst : ''}" aria-live="polite">
-          ${done ? `<p class="gcode">Grade <b>${esc(code)}</b></p><h2>${esc(L.name)}</h2><p>${esc(L.what)}</p>
-            <p class="glim"><b>Limited by:</b> ${esc(limits.join(', '))}. Improve ${limits.length > 1 ? 'these' : 'this'} first to raise your awareness.</p>
-            <h3>Planning</h3><ul>${L.plan.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
-            <h3>Execution</h3><ul>${L.exec.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`
-            : `<p>Answer all ${G.params.length} questions to see the grade, the level of situational awareness and what it means for the operation.</p>`}
-        </section>
+        <section class="${r.cls}" aria-live="polite">${r.html}</section>
         <p class="sub">${esc(G.note)}</p>
         <div class="row"><button class="btn small" id="greset">Start again</button></div>
       </div>`;
-      app.querySelectorAll('.chip').forEach(b => b.onclick = () => { st[b.dataset.g] = b.dataset.v; try { localStorage.setItem('cqb-grade-v1', JSON.stringify(st)); } catch (e) { } const y = window.scrollY; render(); window.scrollTo(0, y); });
-      $('#greset').onclick = () => { st = {}; try { localStorage.removeItem('cqb-grade-v1'); } catch (e) { } render(); };
+      app.querySelectorAll('.chip').forEach(b => b.onclick = () => { st[b.dataset.g] = b.dataset.v; try { localStorage.setItem('cqb-grade-v1', JSON.stringify(st)); } catch (e) { } update(); });
+      $('#greset').onclick = e => {
+        const b = e.currentTarget, rest = () => { clearTimeout(b.armT); delete b.dataset.arm; b.textContent = 'Start again'; };
+        if (b.dataset.arm) { rest(); st = {}; try { localStorage.removeItem('cqb-grade-v1'); } catch (er) { } update(); }
+        else { b.dataset.arm = '1'; b.textContent = 'Tap again to clear'; b.armT = setTimeout(rest, 3000); }
+      };
     }
     render();
   }
@@ -299,6 +336,46 @@
   const ANNEX_EMBLEM = { A: 'boar', B: 'operator', C: 'nvg', D: 'spartan', E: 'memento', F: 'arrows' };
   const emblem = (name, cls) => name ? `<i class="em ${name === 'flag' ? 'em-colour ' : ''}${cls}" style="--em:var(--art-${name})" aria-hidden="true"></i>` : '';
 
+  // ---- challenge coins ----
+  // One for each phase, earned by passing its gate test. Real edges: a stack of discs between two faces.
+  const coin3 = g => { const t = prog.tests && prog.tests[g.n], Q = DATA.tests[g.n]; return `<span class="c3">${[-4, -3, -2, -1, 0, 1, 2, 3, 4].map(z => `<i class="ce" style="--z:${z}"></i>`).join('')}<span class="cb"><span><b>${g.n}</b>${t ? `${Math.min(t.best, Q.length)} of ${Q.length}` : ''}</span></span><span class="cf"><span><i class="em" style="--em:var(--art-${EMBLEM[g.n]})"></i></span></span></span>`; };
+  const rackCoin = g => passed(g.n)
+    ? `<li><button type="button" class="coin got" data-tilt="16" aria-pressed="false" aria-label="Phase ${g.n}, ${esc(g.name)}: coin earned. Turn it over"><span class="pit" aria-hidden="true">${coin3(g)}</span><span class="coin-n">${esc(g.name)}</span></button></li>`
+    : `<li><a class="coin" href="#/test/${g.n}" aria-label="Phase ${g.n}, ${esc(g.name)}: take the gate test to earn this coin"><span class="pit" aria-hidden="true">${emblem(EMBLEM[g.n], '')}</span><span class="coin-n">${esc(g.name)}</span></a></li>`;
+  app.addEventListener('click', e => { const c = e.target.closest('.coin.got'); if (!c) return; const on = c.getAttribute('aria-pressed') !== 'true'; c.classList.add('flip'); c.setAttribute('aria-pressed', on); setTimeout(() => c.classList.remove('flip'), 800); });
+
+  // ---- things that lean toward the pointer ----
+  const finePointer = !reduce && window.matchMedia && matchMedia('(hover:hover) and (pointer:fine)').matches;
+  if (finePointer) {
+    let held = null; const drop = () => { if (held) { held.style.removeProperty('--rx'); held.style.removeProperty('--ry'); held = null; } };
+    app.addEventListener('pointermove', e => {
+      const el = e.target.closest('.lc,.annex li>a,.gatecard,.coin.got'); if (el !== held) drop(); if (!el || el.classList.contains('flip')) return; held = el;
+      const r = el.getBoundingClientRect(), a = +(el.dataset.tilt || Math.min(7, 1700 / r.width));
+      el.style.setProperty('--ry', ((e.clientX - r.left) / r.width - 0.5) * 2 * a + 'deg'); el.style.setProperty('--rx', (0.5 - (e.clientY - r.top) / r.height) * 2 * a + 'deg');
+    });
+    app.addEventListener('pointerleave', drop);
+  }
+  // A light tap in the hand on phones that can do it.
+  if (!reduce && navigator.vibrate) document.addEventListener('click', e => { if (document.documentElement.classList.contains('m') && e.target.closest('button,.btn,.hh-go,.lc,.gatecard')) try { navigator.vibrate(8); } catch (er) { } });
+
+  // The torch on the home page: sweeps in once, then follows the pointer. The title's shadow falls away from it.
+  function torch(hh) {
+    const rest = () => innerWidth < 760 ? [0.62, 0.52] : [0.72, 0.5], h1 = $('h1', hh);
+    let [x, y] = reduce ? rest() : [-0.15, 0.2], [tx, ty] = rest(), raf = 0, last = 0;
+    const draw = () => {
+      const r = hh.getBoundingClientRect(), t = h1.getBoundingClientRect(), px = x * r.width, py = y * r.height;
+      const dx = t.left - r.left + t.width / 2 - px, dy = t.top - r.top + t.height / 2 - py, d = Math.hypot(dx, dy) || 1, k = Math.min(1, d / 260) * (innerWidth < 760 ? 0.5 : 1);
+      for (const [n, v] of [['--mx', px + 'px'], ['--my', py + 'px'], ['--sx', (dx / d * k).toFixed(3)], ['--sy', (dy / d * k).toFixed(3)]]) hh.style.setProperty(n, v);
+    };
+    // Eased by the clock, not by the frame, so it keeps up on slow phones too.
+    const step = now => { raf = 0; if (!hh.isConnected) return; const f = reduce ? 1 : 1 - Math.exp(-Math.min(100, last ? now - last : 16) / 210); last = now; x += (tx - x) * f; y += (ty - y) * f; draw(); if (Math.abs(tx - x) + Math.abs(ty - y) > 0.002) raf = requestAnimationFrame(step); else last = 0; };
+    const go = (a, b) => { tx = a; ty = b; if (!raf) raf = requestAnimationFrame(step); };
+    const at = e => { const r = hh.getBoundingClientRect(); go((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); };
+    hh.addEventListener('pointermove', at, { passive: true }); hh.addEventListener('pointerdown', at, { passive: true });
+    hh.addEventListener('pointerleave', () => go(...rest()));
+    draw(); go(...rest());
+  }
+
   // ---- home ----
   const CASES = DATA.cases || [];
   // What the course index lists: every phase, then the case studies.
@@ -349,7 +426,7 @@
     return `<div class="pn-top">${emblem(EMBLEM[g.n], 'pn-em')}
       <header class="pn-head">
         <span class="pn-n" aria-hidden="true">${g.n === 'E' ? 'E' : String(g.n).padStart(2, '0')}</span>
-        <div><p class="pn-kicker">${g.n === 'E' ? 'Annex E' : `Phase ${g.n} · ${g.weeks} weeks`}</p><h3>${esc(g.name)}</h3></div>
+        <div><p class="pn-kicker">${g.n === 'E' ? 'Annex E' : `Phase ${g.n}, ${g.weeks} weeks`}</p><h3>${esc(g.name)}</h3></div>
       </header>
       <p class="pn-aim">${esc(g.aim)}</p>
       ${built ? `<div class="pn-prog"><div class="kprog"><div style="width:${total ? 100 * d / total : 0}%"></div></div><span>${d} of ${total} done</span>${d && undone ? `<a class="btn small primary" href="#/lesson/${undone.id}">Continue</a>` : ''}</div>` : '<p><span class="tag soon">Coming in a later stage</span></p>'}
@@ -379,6 +456,7 @@
     const strip = () => getComputedStyle(rail).flexDirection === 'row';
     // keep the chosen phase in sight in the list without moving the page
     const reveal = () => { const b = $('.ph[aria-selected="true"]', rail); if (!b) return; const r = rail.getBoundingClientRect(), c = b.getBoundingClientRect(); if (strip()) rail.scrollLeft += c.left - r.left - (r.width - c.width) / 2; else if (c.top < r.top || c.bottom > r.bottom) rail.scrollTop += c.top - r.top - (r.height - c.height) / 2; };
+    let sayT = 0;
     function draw(animate) {
       const words = terms(), find = searching();
       const found = find ? GROUPS.filter(g => g.full).map(g => ({ g, rows: g.full.filter(passes).map(l => { const m = match(l, g, words); return m && { l, hit: m.hit }; }).filter(Boolean) })) : [];
@@ -389,6 +467,8 @@
           <span class="ring"><b>${g.n}</b></span><span class="ph-name">${esc(g.name)}</span><span class="ph-sub">${sub}</span></button>`;
       }).join('');
       panel.innerHTML = find ? searchPanel(found, words) : phasePanel(current());
+      // Announce the number of results once typing pauses, not the whole list on every key.
+      clearTimeout(sayT); if (find) { const n = found.reduce((a, f) => a + f.rows.length, 0); sayT = setTimeout(() => { if (sec.isConnected) say(n ? `${n} ${n === 1 ? 'lesson' : 'lessons'} found` : 'No lessons found'); }, 600); } else say('');
       panel.classList.remove('enter'); if (animate && !reduce) { void panel.offsetWidth; panel.classList.add('enter'); }
       sec.querySelectorAll('.ix-chips button').forEach(b => b.setAttribute('aria-pressed', b.dataset.f === ix.f));
       $('.ix-select', sec).value = ix.f;
@@ -444,9 +524,10 @@
     app.innerHTML = `
     <header class="hh">
       <div class="hh-art" aria-hidden="true"><i class="beam"></i><div class="ops"><i class="eye" style="left:23.7%;top:68.1%"></i><i class="eye" style="left:33%;top:67.4%"></i><i class="eye late" style="left:63.4%;top:74.1%"></i><i class="eye late" style="left:72.4%;top:73.7%"></i></div></div>
+      <div class="hh-wall" aria-hidden="true"></div><div class="hh-torch" aria-hidden="true"></div>
       <div class="hh-in">
         <div class="hh-top">
-          <p class="kicker">${DATA.phases.length} phases · ${weeks} weeks · ${ALL.length} narrated lessons</p>
+          <p class="kicker">${DATA.phases.length} phases, ${weeks} weeks, ${ALL.length} narrated lessons</p>
           <h1>Close Quarter <span>Battle</span></h1>
           <p class="lede">${esc(DATA.sub)}. Built for trainees with no experience at all.</p>
         </div>
@@ -457,7 +538,7 @@
             <button class="btn" id="intro">Play the introduction</button>
             <a class="btn" href="#/kit">Mission checklist</a>
           </div>
-          <div class="hh-prog"><div class="kprog"><div style="width:${100 * doneCount / ALL.length}%"></div></div><p><b>${doneCount}</b> of ${ALL.length} lessons done · <b>${gates}</b> of ${BUILT.length} gates passed</p></div>
+          <div class="hh-prog"><div class="sticks" aria-hidden="true">${BUILT.map(p => `<i class="${passed(p.n) ? 'on' : ''}" style="--p:${doneIn(p) / p.full.length}"></i>`).join('')}</div><p><b>${doneCount}</b> of ${ALL.length} lessons done, <b>${gates}</b> of ${BUILT.length} gates passed</p></div>
         </div>
       </div>
     </header>
@@ -472,15 +553,21 @@
       </div>
       <div class="ix-body">
         <div class="ix-rail" role="tablist" aria-label="Phases" aria-orientation="vertical"></div>
-        <div class="ix-panel" role="tabpanel" aria-live="polite"></div>
+        <div class="ix-panel" role="tabpanel"></div>
       </div>
+    </section>
+
+    <section class="rack">
+      <h2>Challenge coins</h2>
+      <p class="sub">${gates ? `You have earned ${gates} of ${BUILT.length}. Press a coin to turn it over.` : 'Pass a phase’s gate test to earn its coin.'}</p>
+      <ul class="rack-tray">${BUILT.map(rackCoin).join('')}</ul>
     </section>
 
     <section class="block learn">
       <div>
         <h2>How every skill is learned</h2>
         <p class="sub">Nothing goes live until it has passed every step below, first by day, then at night.</p>
-        <ol class="ladder">${DATA.ladder.map((s, i) => `<li><span class="lnum">${i + 1}</span>${esc(s)}</li>`).join('')}</ol>
+        <ol class="ladder">${DATA.ladder.map((s, i) => `<li style="--n:${i}"><span class="lnum">${i + 1}</span>${esc(s)}</li>`).join('')}</ol>
       </div>
       <div>
         <figure class="hero-fig"><div class="vt hv" role="group" aria-label="View" hidden><button class="vtb" data-v="2d" aria-pressed="true">Plan</button><button class="vtb" data-v="3d" aria-pressed="false">3D</button></div>${svg('hero')}<div class="view3d" hidden></div><figcaption>Slicing the pie: the operator clears the room in thin slices before entering. The threat in the hidden area appears only when the blue wedge reaches him.</figcaption></figure>
@@ -519,7 +606,7 @@
       <p class="fine">Skeleton and heart artwork by gosongpasir.</p>
       <button class="btn small" id="reset">Clear my progress</button>
     </section>`;
-    courseIndex($('.ix', app));
+    courseIndex($('.ix', app)); torch($('.hh', app));
     app.querySelectorAll('[data-jump]').forEach(b => b.onclick = () => $(b.dataset.jump, app).scrollIntoView({ behavior: reduce ? 'auto' : 'smooth' }));
     mountDiagram($('.hero-fig svg', app), 'hero', 3);
     (function heroView() {
@@ -565,14 +652,14 @@
   function annexView(id) {
     if (id === 'E') {
       const C = DATA.cases || [];
-      app.innerHTML = `<div class="annexv"><div class="ptop"><a class="back" href="#/">Course</a><div class="ptitle">Annex E: Case studies</div></div>
+      app.innerHTML = `<div class="annexv"><div class="ptop"><a class="back" href="#/">Course</a><h1 class="ptitle">Annex E: Case studies</h1></div>
         ${emblem('memento', 'pg-em')}
         <p class="sub">Six operations from the 21st century, each told as a short narrated briefing: the situation, what happened and the lessons for your training.</p>
         <ol class="lessons">${C.map(l => `<li class="${prog.done[l.id] ? 'done' : ''}"><a href="#/lesson/${l.id}"><span class="lid">${l.id}</span><span class="lt">${esc(l.title)}</span><span class="st">${prog.done[l.id] ? 'Done' : l.when}</span></a></li>`).join('')}</ol></div>`;
       return;
     }
     const R = DATA.refs && DATA.refs[id]; if (!R) { location.hash = '#/'; return; }
-    app.innerHTML = `<div class="annexv"><div class="ptop"><a class="back" href="#/">Course</a><div class="ptitle">Annex ${id}: ${esc(R.title)}</div><button class="btn small" onclick="window.print()">Print</button></div>
+    app.innerHTML = `<div class="annexv"><div class="ptop"><a class="back" href="#/">Course</a><h1 class="ptitle">Annex ${id}: ${esc(R.title)}</h1><button class="btn small" onclick="window.print()">Print</button></div>
       ${emblem(ANNEX_EMBLEM[id], 'pg-em')}
       <p class="sub">${esc(R.intro)}</p>
       ${R.groups.map(g => `<section class="refg"><h2>${esc(g.h)}</h2>${g.note ? `<p class="sub">${esc(g.note)}</p>` : ''}<table class="reft"><tbody>${g.items.map(it => `<tr><th scope="row">${esc(it[0])}</th><td>${esc(it[1])}</td>${it[2] !== undefined ? `<td class="q">Priority ${esc(it[2])}</td>` : ''}</tr>`).join('')}</tbody></table></section>`).join('')}
@@ -596,14 +683,16 @@
     const callsNow = () => { const s = lesson.scenes[si]; return (narrSrc === 'audio' && audio.dataset.k && audio.dataset.k.startsWith('hi:') && s.calloutsH) ? s.calloutsH : s.callouts; };
     const startSync = (src, dur) => { narrSrc = src; if (src === 'timer') { tStart = performance.now(); tDur = dur; } attachFollow(); };
     const narrActive = () => narrSrc === 'audio' ? !audio.paused : narrSrc === 'timer' ? !!timer : false;
-    const attachFollow = () => { if (explore) { CLK.follow = null; return; } CLK.paused = false; const B = beatsNow(); CLK.follow = B ? () => { const f = narrF(); return f == null ? null : warp(B, f); } : null; };
+    // The animation button's text and spoken name always say what it will do next.
+    const pauseLabel = () => { const b = $('#apause', app), t = CLK.paused ? 'Play' : 'Pause'; b.textContent = t; b.setAttribute('aria-label', t + ' animation'); };
+    const attachFollow = () => { if (explore) { CLK.follow = null; return; } CLK.paused = false; pauseLabel(); const B = beatsNow(); CLK.follow = B ? () => { const f = narrF(); return f == null ? null : warp(B, f); } : null; };
 
     app.innerHTML = `
     <div class="player">
       <div class="ptop">
         <a class="back" href="${lesson.phase === 'E' ? '#/annex/E' : '#/'}">${lesson.phase === 'E' ? 'Case studies' : 'Course'}</a>
-        <div class="ptitle"><span class="lid">${lesson.num || lesson.id}</span> ${esc(lesson.title)}</div>
-        <div class="dots" role="tablist" aria-label="Scenes">${lesson.scenes.map((s, i) => `<button class="dot" data-i="${i}" aria-label="Scene ${i + 1}: ${esc(s.h)}"></button>`).join('')}</div>
+        <h1 class="ptitle"><span class="lid">${lesson.num || lesson.id}</span> ${esc(lesson.title)}</h1>
+        <div class="dots" role="group" aria-label="Scenes">${lesson.scenes.map((s, i) => `<button class="dot" data-i="${i}" aria-label="Scene ${i + 1}: ${esc(s.h)}"></button>`).join('')}</div>
         <div class="lacts" role="group" aria-label="Lesson options">
           <button class="lb" id="lexplore" aria-pressed="${explore}">Explore freely</button>
           <button class="lb" id="lrestart">Restart lesson</button>
@@ -626,12 +715,13 @@
         </div>
       </div>
       <div class="controls" role="toolbar" aria-label="Lesson controls">
+        <div class="ntrack" aria-hidden="true"><i></i></div>
         <button class="ctl" id="prev" aria-label="Previous scene"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
         <button class="ctl play" id="play" aria-label="Play"><svg viewBox="0 0 24 24" class="i-play"><path d="M7 4v16l13-8z"/></svg><svg viewBox="0 0 24 24" class="i-pause"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button>
         <button class="ctl" id="next" aria-label="Next scene"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
-        <button class="ctl txt" id="rate" aria-label="Playback speed">${rate}×</button>
+        <button class="ctl txt" id="rate" aria-label="${rateName()}">${rate}×</button>
         <button class="ctl txt" id="cc" aria-pressed="true" aria-label="Captions"><span class="lg">Captions</span><span class="sm">CC</span></button>
-        <button class="ctl txt" id="narr" aria-label="Narration language or off">${NARR_LABEL[narr]}</button>
+        <button class="ctl txt" id="narr" aria-label="${narrName()}">${NARR_LABEL[narr]}</button>
       </div>
       <div class="overlay" hidden></div>
     </div>`;
@@ -640,16 +730,17 @@
     let sentences = [], dh = null;
 
     let loopLen = 10;
-    $('#apause').onclick = (e) => { CLK.follow = null; CLK.paused = !CLK.paused; e.currentTarget.textContent = CLK.paused ? 'Play' : 'Pause'; };
+    $('#apause').onclick = () => { CLK.follow = null; CLK.paused = !CLK.paused; pauseLabel(); };
     app.querySelectorAll('.sp').forEach(b => b.onclick = () => { CLK.follow = null; CLK.speed = +b.dataset.s; app.querySelectorAll('.sp').forEach(x => x.setAttribute('aria-pressed', x === b)); });
     const scrub = $('#ascrub');
-    $('#async').onclick = () => { if (CLK.follow || !narrSrc) return; CLK.speed = 1; app.querySelectorAll('.sp').forEach(x => x.setAttribute('aria-pressed', x.dataset.s === '1')); $('#apause').textContent = 'Pause'; attachFollow(); };
-    scrub.oninput = () => { CLK.follow = null; CLK.t = +scrub.value; CLK.paused = true; $('#apause').textContent = 'Play'; };
-    const callEl = $('.callout');
+    $('#async').onclick = () => { if (CLK.follow || !narrSrc) return; CLK.speed = 1; app.querySelectorAll('.sp').forEach(x => x.setAttribute('aria-pressed', x.dataset.s === '1')); attachFollow(); };
+    scrub.oninput = () => { CLK.follow = null; CLK.t = +scrub.value; CLK.paused = true; pauseLabel(); };
+    const callEl = $('.callout'), track = $('.ntrack i', app);
     (function syncScrub() {
       if (!document.body.contains(scrub)) return;
       if (document.activeElement !== scrub) scrub.value = (CLK.t % loopLen).toFixed(2);
       const sc = lesson.scenes[si], C = callsNow(), sb = $('#async');
+      track.style.transform = `scaleX(${narrF() || 0})`;
       if (sb) { const on = !!CLK.follow; sb.hidden = explore || !narrActive() || !sc.beats; if (sb.getAttribute('aria-pressed') !== String(on)) { sb.setAttribute('aria-pressed', on); sb.textContent = on ? 'In sync' : 'Sync to narration'; } }
       if (C && C.length) { let f = CLK.follow ? narrF() : unwarp(beatsNow(), CLK.t % loopLen); const c = f == null ? null : C.find(x => f >= x[0] && f < x[1]);
         if (c) { if (callEl.textContent !== c[2]) callEl.textContent = c[2]; callEl.hidden = false; } else callEl.hidden = true; } else callEl.hidden = true;
@@ -723,21 +814,26 @@
     }
     app.querySelectorAll('.vtb').forEach(b => b.onclick = () => { if (lesson.scenes[si].d === 'plan') { pref = b.dataset.v; try { localStorage.setItem('cqb-view2', pref); } catch (e) { } } else cards2d = b.dataset.v === '2d'; setView(lesson.scenes[si], b.dataset.v); });
     function setPlaying(p) { playing = p; $('#play').classList.toggle('on', p); $('#play').setAttribute('aria-label', p ? 'Pause' : 'Play'); }
+    function drawCaptions(s) {
+      const hi = narr === 'hi' && !!s.nh, text = hi ? s.nh : s.n;
+      sentences = text.match(/[^.!?।]+[.!?।]+/g) || [text];
+      cap.lang = hi ? 'hi' : 'en';
+      cap.innerHTML = sentences.map((x, k) => `<span data-k="${k}">${esc(x.trim())} </span>`).join('');
+    }
     function show(i, autoplay) {
-      stopAudio();
+      stopAudio(); if (narrSrc) narrSrc = null;
+      const txt = $('.text', app); txt.classList.remove('in-next', 'in-prev'); if (i !== si) { void txt.offsetWidth; txt.classList.add(i > si ? 'in-next' : 'in-prev'); }
       si = i; const s = lesson.scenes[i];
-      clearDiagrams(); stop3D(); stopFilm(); CLK.reset(); CLK.paused = false; $('#apause').textContent = 'Pause';
+      clearDiagrams(); stop3D(); stopFilm(); CLK.reset(); CLK.paused = false; pauseLabel();
       loopLen = Math.max((s.m3 && s.m3.loop) || (s.s3 && s.s3.loop) || (s.s && s.s.loop) || 10, s.beats ? s.beats[s.beats.length - 1][1] + 0.1 : 0); $('#ascrub').max = loopLen;
       dh = mountDiagram(fig, s.d, s.still, s.s);
       setView(s);
       $('.count', app).textContent = `Scene ${i + 1} of ${lesson.scenes.length}`;
       $('.sh', app).textContent = s.h;
       $('.pts', app).innerHTML = s.p.map(x => `<li>${esc(x)}</li>`).join('');
-      const ntext = (narr === 'hi' && s.nh) ? s.nh : s.n;
-      sentences = ntext.match(/[^.!?।]+[.!?।]+/g) || [ntext];
-      cap.innerHTML = sentences.map((x, k) => `<span data-k="${k}">${esc(x.trim())} </span>`).join('');
+      drawCaptions(s);
       cap.hidden = !captions;
-      app.querySelectorAll('.dot').forEach((d, k) => { d.classList.toggle('cur', k === i); d.classList.toggle('seen', k < i); });
+      app.querySelectorAll('.dot').forEach((d, k) => { d.classList.toggle('cur', k === i); d.classList.toggle('seen', k < i); if (k === i) d.setAttribute('aria-current', 'step'); else d.removeAttribute('aria-current'); });
       $('#prev').disabled = i === 0;
       if (autoplay) play(); else setPlaying(false);
     }
@@ -816,15 +912,25 @@
       if (si < lesson.scenes.length - 1) show(si + 1, true);
       else finish();
     }
+    // Dialogs: everything behind is inert while one is open, so focus stays inside. Escape closes it (see onkeydown).
+    const behind = on => { [...$('.player', app).children].forEach(x => { if (!x.classList.contains('overlay')) x.inert = on; }); if (skip) skip.inert = on; };
+    function openDialog(html) {
+      const max = $('.fig.max .fsb', app); if (max) max.click(); // the expanded picture would cover the dialog
+      const ov = $('.overlay', app); ov.innerHTML = html; ov.hidden = false; behind(true);
+      return ov;
+    }
+    function closeDialog() {
+      const ov = $('.overlay', app); if (ov.hidden) return;
+      ov.hidden = true; behind(false); $('#play').focus({ preventScroll: true });
+    }
     function ask(chk) {
-      const ov = $('.overlay', app), ci = lesson.checks.indexOf(chk);
-      ov.hidden = false;
-      ov.innerHTML = `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dq">
+      const ci = lesson.checks.indexOf(chk);
+      const ov = openDialog(`<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dq">
         <p class="dk">Decision point</p>
         <h3 id="dq">${esc(chk.q)}</h3>
         <div class="opts">${shuffle(chk.o.length).map(k => `<button class="opt" data-k="${k}">${esc(chk.o[k])}</button>`).join('')}</div>
         <div class="fb" hidden></div>
-      </div>`;
+      </div>`);
       ov.querySelector('.opt').focus();
       ov.querySelectorAll('.opt').forEach(b => b.onclick = () => {
         const k = +b.dataset.k, ok = k === chk.a;
@@ -833,9 +939,9 @@
         const fb = ov.querySelector('.fb'); fb.hidden = false;
         fb.innerHTML = `<p class="${ok ? 'okt' : 'not'}">${ok ? 'Correct.' : 'Not this time.'}</p><p>${esc(chk.e)}</p>
           <div class="row">${ok ? '<button class="btn primary" id="go">Continue</button>' : `<button class="btn primary" id="again">Watch that part again</button><button class="btn" id="retry">Answer again</button>`}</div>`;
-        if (ok) { answered[ci] = true; $('#go').onclick = () => { ov.hidden = true; advance(); }; $('#go').focus(); }
+        if (ok) { answered[ci] = true; $('#go').onclick = () => { closeDialog(); advance(); }; $('#go').focus(); }
         else {
-          $('#again').onclick = () => { ov.hidden = true; show(chk.after, true); };
+          $('#again').onclick = () => { closeDialog(); show(chk.after, true); };
           $('#retry').onclick = () => ask(chk);
           $('#again').focus();
         }
@@ -845,8 +951,7 @@
       stopAudio(); setPlaying(false);
       prog.done[lesson.id] = true; save();
       const next = L[li + 1];
-      const ov = $('.overlay', app); ov.hidden = false;
-      ov.innerHTML = `<div class="dialog end" role="dialog" aria-modal="true" aria-labelledby="de">
+      const ov = openDialog(`<div class="dialog end" role="dialog" aria-modal="true" aria-labelledby="de">
         ${emblem(EMBLEM[lesson.phase], 'dg-em')}
         <p class="dk">${lesson.phase === 'E' ? 'Case study' : 'Lesson'} ${lesson.num || lesson.id} complete</p>
         <h3 id="de">${esc(lesson.title)}</h3>
@@ -855,8 +960,8 @@
         ${lesson.drill ? `<div class="drill"><p class="dk2">Now do it on the ground</p><p>${esc(lesson.drill.do)}</p><p class="std"><strong>Standard.</strong> ${esc(lesson.drill.std)}</p></div>` : ''}
         <div class="row">${next ? `<a class="btn primary" href="#/lesson/${next.id}">Next: ${lesson.phase === 'E' ? 'case study' : 'lesson'} ${next.num || next.id}</a>` : (lesson.phase === 'E' ? '<a class="btn primary" href="#/annex/E">All case studies</a>' : `<a class="btn primary" href="#/test/${lesson.phase}">Take the phase ${lesson.phase} test</a>`)}
         <button class="btn" id="replay">Replay this lesson</button><a class="btn" href="#/">Back to the course</a></div>
-      </div>`;
-      $('#replay').onclick = () => { ov.hidden = true; answered = {}; show(0, true); };
+      </div>`);
+      $('#replay').onclick = () => { closeDialog(); answered = {}; show(0, true); };
       ov.querySelector('.btn').focus();
     }
 
@@ -864,17 +969,19 @@
     $('#lexplore').onclick = (e) => {
       explore = !explore; try { sessionStorage.setItem('cqb-explore', explore ? '1' : '0'); } catch (er) { }
       e.currentTarget.setAttribute('aria-pressed', explore); $('.exnote').hidden = !explore;
-      if (explore) { CLK.follow = null; stopAudio(); setPlaying(false); const ov = $('.overlay', app); if (ov) ov.hidden = true; }
+      if (explore) { CLK.follow = null; stopAudio(); setPlaying(false); closeDialog(); }
     };
-    $('#lrestart').onclick = () => { const ov = $('.overlay', app); if (ov) ov.hidden = true; answered = {}; show(0, !explore); window.scrollTo(0, 0); };
+    $('#lrestart').onclick = () => { closeDialog(); answered = {}; show(0, !explore); window.scrollTo(0, 0); };
     $('#next').onclick = () => { if (si < lesson.scenes.length - 1) show(si + 1, playing); else finish(); };
     $('#prev').onclick = () => { if (si > 0) show(si - 1, playing); };
-    $('#rate').onclick = (e) => { rate = RATES[(RATES.indexOf(rate) + 1) % RATES.length]; e.currentTarget.textContent = `${rate}×`; audio.playbackRate = rate; };
+    $('#rate').onclick = (e) => { rate = RATES[(RATES.indexOf(rate) + 1) % RATES.length]; e.currentTarget.textContent = `${rate}×`; e.currentTarget.setAttribute('aria-label', rateName()); audio.playbackRate = rate; };
     $('#cc').onclick = (e) => { captions = !captions; cap.hidden = !captions; e.currentTarget.setAttribute('aria-pressed', captions); };
-    $('#narr').onclick = (e) => { const was = playing; nextNarr(); e.currentTarget.innerHTML = NARR_LABEL[narr]; stopAudio(); const s = lesson.scenes[si]; const t = (narr === 'hi' && s.nh) ? s.nh : s.n; sentences = t.match(/[^.!?।]+[.!?।]+/g) || [t]; cap.innerHTML = sentences.map((x, k) => `<span data-k="${k}">${esc(x.trim())} </span>`).join(''); if (was) play(); else setPlaying(false); };
+    $('#narr').onclick = (e) => { const was = playing; nextNarr(); e.currentTarget.innerHTML = NARR_LABEL[narr]; e.currentTarget.setAttribute('aria-label', narrName()); stopAudio(); drawCaptions(lesson.scenes[si]); if (was) play(); else setPlaying(false); };
     app.querySelectorAll('.dot').forEach(d => d.onclick = () => show(+d.dataset.i, playing));
     document.onkeydown = (e) => {
-      if (!$('.player', app) || !$('.overlay', app).hidden || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!$('.player', app)) return;
+      if (!$('.overlay', app).hidden) { if (e.key === 'Escape') closeDialog(); return; }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.target.closest && (e.target.closest('input') || (e.key === ' ' && e.target.closest('button,a,summary')))) return;
       if (e.key === ' ') { e.preventDefault(); playing ? pause() : play(); }
       if (e.key === 'ArrowRight') $('#next').click();
@@ -909,7 +1016,7 @@
     function q() {
       const x = Q[qi];
       app.innerHTML = `<div class="testv">
-        <div class="ptop"><a class="back" href="#/">Course</a><div class="ptitle">Phase ${n} gate test</div><div class="tcount">${qi + 1} / ${Q.length}</div></div>
+        <div class="ptop"><a class="back" href="#/">Course</a><h1 class="ptitle">Phase ${n} gate test</h1><div class="tcount">${qi + 1} / ${Q.length}</div></div>
         <div class="pbar t"><span style="width:${100 * qi / Q.length}%"></span></div>
         ${emblem(EMBLEM[n], 'tv-em')}
         <h2>${esc(x.q)}</h2>
@@ -926,9 +1033,9 @@
       const pass = score >= PASS;
       prog.tests = prog.tests || {}; prog.tests[n] = { best: Math.max(score, (prog.tests[n] && prog.tests[n].best) || 0), last: score }; save();
       app.innerHTML = `<div class="testv">
-        <div class="ptop"><a class="back" href="#/">Course</a><div class="ptitle">Phase ${n} gate test</div></div>
-        <div class="result ${pass ? 'pass' : 'fail'}">${emblem(pass ? EMBLEM[n] : 'memento', 'res-em')}<div class="big">${score}<span>/${Q.length}</span></div>
-        <p>${pass ? `Gate passed. Complete the practical checks for phase ${n} before moving on.` : `Gate not passed. You need ${PASS}. Review the lessons below, then try again.`}</p></div>
+        <div class="ptop"><a class="back" href="#/">Course</a><h1 class="ptitle">Phase ${n} gate test</h1></div>
+        <div class="result ${pass ? 'pass' : 'fail'}">${pass ? `<div class="coin3" aria-hidden="true">${coin3(BUILT.find(p => String(p.n) === String(n)))}</div>` : emblem('memento', 'res-em')}<div class="big">${score}<span>/${Q.length}</span></div>
+        <p>${pass ? `Gate passed. The phase ${n} coin is in your rack. Complete the practical checks for phase ${n} before moving on.` : `Gate not passed. You need ${PASS}. Review the lessons below, then try again.`}</p></div>
         ${wrong.length ? `<h3>Review</h3><ul class="review">${wrong.map(i => `<li><p>${esc(Q[i].q)}</p><p class="right">${esc(Q[i].o[Q[i].a])}</p></li>`).join('')}</ul>` : ''}
         <div class="row"><button class="btn primary" id="again">Take the test again</button><a class="btn" href="#/">Back to the course</a></div>
       </div>`;

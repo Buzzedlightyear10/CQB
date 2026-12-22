@@ -206,6 +206,7 @@ data['langs'] = LANGS
 html = open('template.html').read()
 for k, v in fonts.items(): html = html.replace(k, _b64(v))
 # Emblem artwork: each art-<name>.webp becomes the CSS variable --art-<name>.
+html = html.replace('__THEME__', open('theme.css').read())
 html = html.replace('__ART__', ''.join(f'  --art-{p[4:-5]}:url(data:image/webp;base64,{_b64(p)});\n' for p in sorted(glob.glob('art-*.webp'))))
 import base64 as _b64
 _nph = len([p for p in phases if p.get('full')]); _nls = sum(len(p.get('full') or []) for p in phases)
@@ -240,7 +241,7 @@ if AFILES:
     ver = _hl.md5(html.encode()).hexdigest()[:10]
     open(os.path.join(AFILES, 'sw.js'), 'w').write(open('sw_template.js').read().replace('__VER__', ver))
     json.dump({"name": "CQB Training Package", "short_name": "CQB", "start_url": "./index.html", "scope": "./", "display": "standalone",
-               "background_color": "#172327", "theme_color": "#172327",
+               "background_color": "#0D1417", "theme_color": "#0D1417",
                "icons": [{"src": "icon-192.png", "sizes": "192x192", "type": "image/png"}, {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}]},
               open(os.path.join(AFILES, 'manifest.webmanifest'), 'w'))
     for s in (180, 192, 512): shutil.copy(f'icon-{s}.png', os.path.join(AFILES, f'icon-{s}.png'))
