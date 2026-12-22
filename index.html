@@ -127,7 +127,6 @@ h1,h2,h3{font-family:var(--disp);font-weight:700;line-height:1.05;margin:0;lette
 .fig{border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .fig{position:relative}
 .figbar{display:flex;align-items:center;gap:10px;padding:6px 8px 6px 12px;min-height:48px;background:var(--panel2);border-bottom:1px solid var(--line)}
-.figbar.empty{display:none}
 .vt{margin-left:auto;flex:none;display:flex;background:rgba(14,24,27,.88);border:1px solid var(--line);border-radius:999px;padding:3px;gap:2px;backdrop-filter:blur(4px)}
 .vtb{border:0;background:transparent;color:var(--muted);font:600 13px var(--body);padding:7px 14px;border-radius:999px;cursor:pointer;min-height:34px}
 .vtb[aria-pressed="true"]{background:var(--blue);color:#0C1A22}
@@ -137,6 +136,18 @@ h1,h2,h3{font-family:var(--disp);font-weight:700;line-height:1.05;margin:0;lette
 .cap3d{position:absolute;left:50%;transform:translateX(-50%);bottom:10px;background:rgba(14,24,27,.88);border:1px solid rgba(201,211,204,.18);color:var(--ink);font:600 13px/1.3 var(--body);padding:6px 14px;border-radius:999px;max-width:92%;text-align:center;pointer-events:none}
 .cap3d[hidden],.cap3d:empty{display:none}
 .stage3d{position:relative}
+.fsb{flex:none;border:1px solid var(--line);background:rgba(14,24,27,.88);color:var(--ink);font:600 13px var(--body);padding:7px 14px;border-radius:999px;cursor:pointer;min-height:40px}
+.vt+.fsb{margin-left:0}.figbar>.fsb:only-of-type{margin-left:auto}.vt[hidden]+.fsb{margin-left:auto}
+.fig.max{position:fixed;inset:0;z-index:45;border:0;border-radius:0;display:flex;flex-direction:column;background:var(--ground);height:100vh;height:100dvh;padding:env(safe-area-inset-top) env(safe-area-inset-right) calc(80px + env(safe-area-inset-bottom)) env(safe-area-inset-left)}
+.fig.max>svg.plan{flex:1 1 0;min-height:0;width:100%;height:100%}
+.fig.max>svg.plan[hidden]{display:none}
+.fig.max .view3d:not([hidden]){flex:1 1 0;min-height:0;display:flex;flex-direction:column}
+.fig.max .stage3d{flex:1 1 0;min-height:0;overflow:hidden}
+.fig.max .stage3d canvas{position:absolute;left:0;top:0}
+.fig.max .mini-legend{display:none}
+body.figmax{overflow:hidden}
+body.figmax .controls{z-index:46}
+.fig.max:fullscreen{padding-bottom:env(safe-area-inset-bottom)}
 .ctl3d{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;justify-content:center;line-height:1;padding:7px 8px;background:var(--panel2);border-top:1px solid var(--line)}
 .ctl3d .seg{display:flex;background:rgba(14,24,27,.88);border:1px solid var(--line);border-radius:999px;padding:3px;gap:2px;backdrop-filter:blur(4px)}
 .ctl3d button{border:0;background:transparent;color:var(--muted);font:600 12px var(--body);padding:7px 11px;border-radius:999px;cursor:pointer;min-height:32px}
@@ -5263,8 +5274,8 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
     el.addEventListener('wheel', e => { e.preventDefault(); view.r = clamp(view.r * (1 + Math.sign(e.deltaY) * 0.1), 4, 90); }, { passive: false });
     // resize
-    function size2() { const w = host.clientWidth || 480, h = Math.round(w * 0.625); renderer.setSize(w, h, false); el.style.width = w + 'px'; el.style.height = h + 'px'; cam.aspect = w / h; cam.updateProjectionMatrix(); }
-    size2(); const ro = new ResizeObserver(size2); ro.observe(host);
+    function size2() { const w = host.clientWidth || 480, mx = host.closest && host.closest('.fig.max'), h = mx ? Math.max(160, stage.clientHeight || Math.round(w * 0.625)) : Math.round(w * 0.625); renderer.setSize(w, h, false); el.style.width = w + 'px'; el.style.height = h + 'px'; cam.aspect = w / h; cam.updateProjectionMatrix(); }
+    size2(); const ro = new ResizeObserver(size2); ro.observe(host); ro.observe(stage); window.addEventListener('resize', size2);
     const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const t0 = performance.now(); let raf = 0, lastF = 0;
     const L = S.loop || 8;
@@ -5359,12 +5370,12 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     }
     applyLight(); applyCam();
     raf = requestAnimationFrame(frame);
-    cur = { renderer, ro, raf: () => raf, host, sc, cap, hint, view };
+    cur = { renderer, ro, raf: () => raf, host, sc, cap, hint, view, size2 };
     return cur;
   }
   function unmount() {
     if (!cur) return;
-    cancelAnimationFrame(cur.raf()); cur.ro.disconnect();
+    cancelAnimationFrame(cur.raf()); cur.ro.disconnect(); window.removeEventListener('resize', cur.size2);
     cur.sc.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach(m => { if (m.map) m.map.dispose(); m.dispose(); }); } });
     cur.renderer.dispose(); cur.renderer.forceContextLoss && cur.renderer.forceContextLoss();
     cur.renderer.domElement.remove(); cur.cap.remove(); cur.hint.remove(); cur.host.querySelectorAll('.ctl3d,.nvg3d,.stage3d').forEach(n => n.remove()); cur = null; MAT = null;
@@ -6385,6 +6396,7 @@ D.bars = (t, S) => {
   function route() {
     app.dataset.ok = '1';
     stopAudio(); clearDiagrams(); stop3D();
+    document.body.classList.remove('figmax'); try { if (document.fullscreenElement) document.exitFullscreen().catch(() => { }); } catch (e) { }
     const h = location.hash.replace(/^#\/?/, '');
     const [a, b] = h.split('/');
     window.scrollTo(0, 0);
@@ -6661,7 +6673,7 @@ D.bars = (t, S) => {
         <p class="exnote" ${explore ? '' : 'hidden'}>Explore mode: no questions and no auto-advance. Tap any scene, switch Plan or 3D, drag the view, slow it down or scrub. Press play if you want the narration.</p>
       </div>
       <div class="stage">
-        <div class="fig"><div class="figbar empty"><div class="callout" hidden></div><div class="vt" role="group" aria-label="View" hidden><button class="vtb" data-v="2d" aria-pressed="true">Plan</button><button class="vtb" data-v="3d" aria-pressed="false">3D</button></div></div>${svg('scene')}<div class="view3d" hidden></div>
+        <div class="fig"><div class="figbar"><div class="callout" hidden></div><div class="vt" role="group" aria-label="View" hidden><button class="vtb" data-v="2d" aria-pressed="true">Plan</button><button class="vtb" data-v="3d" aria-pressed="false">3D</button></div><button class="fsb" type="button" aria-pressed="false" aria-label="Expand animation">Expand</button></div>${svg('scene')}<div class="view3d" hidden></div>
           <div class="anim" role="group" aria-label="Animation controls"><button class="ab" id="apause" aria-label="Pause animation">Pause</button>
             <div class="seg2">${[0.25, 0.5, 1].map(v => `<button class="ab sp" data-s="${v}" aria-pressed="${v === 1}">${v === 1 ? '1×' : v === 0.5 ? '½×' : '¼×'}</button>`).join('')}</div>
             <input type="range" id="ascrub" min="0" max="8" step="0.05" value="0" aria-label="Animation timeline"></div>
@@ -6699,16 +6711,24 @@ D.bars = (t, S) => {
       const sc = lesson.scenes[si], C = sc.callouts;
       if (C && C.length) { let f = CLK.follow ? narrF() : unwarp(sc.beats, CLK.t % loopLen); const c = f == null ? null : C.find(x => f >= x[0] && f < x[1]);
         if (c) { if (callEl.textContent !== c[2]) callEl.textContent = c[2]; callEl.hidden = false; } else callEl.hidden = true; } else callEl.hidden = true;
-      const fb = callEl.parentNode, vtEl = $('.vt', app); if (fb && vtEl) fb.classList.toggle('empty', callEl.hidden && vtEl.hidden);
       requestAnimationFrame(syncScrub); })();
     const can3d = !!(window.CQB3D && window.CQB3D.supported());
     let pref = null; try { pref = localStorage.getItem('cqb-view'); } catch (e) { }
     if (!pref && DATA.mobile) pref = '2d';
     function setView(s, forced) {
       const vt = $('.vt', app), v3 = $('.view3d', app);
+      const figEl = $('.fig', app), fsb = $('.fsb', app);
+      const setMax = on => {
+        figEl.classList.toggle('max', on); document.body.classList.toggle('figmax', on);
+        fsb.setAttribute('aria-pressed', on); fsb.textContent = on ? 'Close' : 'Expand'; fsb.setAttribute('aria-label', on ? 'Close full screen' : 'Expand animation');
+        try { if (on && figEl.requestFullscreen && !document.fullscreenElement) figEl.requestFullscreen({ navigationUI: 'hide' }).catch(() => { }); else if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => { }); } catch (e) { }
+        setTimeout(() => window.dispatchEvent(new Event('resize')), 60);
+      };
+      fsb.onclick = () => setMax(!figEl.classList.contains('max'));
+      document.onfullscreenchange = () => { if (!document.fullscreenElement && figEl.isConnected && figEl.classList.contains('max')) setMax(false); };
+      document.addEventListener('keydown', e => { if (e.key === 'Escape' && figEl.isConnected && figEl.classList.contains('max')) setMax(false); });
       const has = can3d && window.CQB3D.has3D(s);
       vt.hidden = !has;
-      vt.parentNode.classList.toggle('empty', !has && $('.callout', app).hidden);
       const mode = !has ? '2d' : (forced || (s.m3 ? '3d' : (pref || '2d')));
       vt.querySelectorAll('.vtb').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === mode));
       stop3D();
