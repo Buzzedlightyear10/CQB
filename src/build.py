@@ -17,9 +17,12 @@ for p in c.PHASES:
     if p['n'] in ph and p['n'] in only: p['full'] = ph[p['n']][0]
     phases.append(p)
 tests = {str(n): ph[n][1] for n in ph if n in only}
+# Shown lesson numbers follow the order in each phase; the id stays the key for audio, films and progress.
+for p in phases:
+    for i, l in enumerate(p.get('full') or []): l['num'] = f"{p['n']}.{i + 1}"
 import m3 as _m3
 for (lid, si), spec in c.S3.items():
-    for l in phases[0]['full']:
+    for l in next(p for p in phases if p['n'] == 1)['full']:
         if l['id'] == lid: l['scenes'][si]['s3'] = spec
 for p in phases:
     for l in p.get('full') or []:
@@ -93,7 +96,7 @@ for p in phases:
                 for k in a['p']:
                     if k[2] >= 276 and not a.get('heli'): k[2] = 262
 data = {"title": c.COURSE_TITLE, "sub": c.COURSE_SUB, "phases": phases, "ladder": c.LADDER, "annexes": c.ANNEXES,
-        "tests": tests, "cases": cases if os.environ.get('CASES', '1') == '1' else None, "refs": refs or {}, "kit": __import__("kit").KIT}
+        "tests": tests, "cases": cases if os.environ.get('CASES', '1') == '1' else None, "refs": refs or {}, "kit": __import__("kit").KIT, "videos": (__import__("videos").VIDEOS if os.path.exists("videos.py") else {}), "grade": (__import__("grade").GRADE if os.path.exists("grade.py") else None)}
 LANGS = os.environ.get('LANGS', 'en,hi').split(',')
 KBPS = os.environ.get('KBPS')  # e.g. 24 for the phone edition
 import subprocess, importlib

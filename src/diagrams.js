@@ -787,8 +787,8 @@ D.plan = (t0, S) => {
     s += txt(l[2], l[3], l[4], l[7] || 'dl b', l[6] || 'middle', col(l[5] || 'i'));
   }
   for (const b of S.bubbles || []) if (t >= b[0] && t < b[1]) s += bubble(b[2], b[3], b[4], col(b[5] || 'b'));
-  if (S.caps) { const c = S.caps.find(c => t >= c[0] && t < c[1]); if (c) { const w = Math.min(468, c[2].length * 6.6 + 28); s += `<rect x="${240 - w / 2}" y="274" width="${w}" height="21" rx="10.5" fill="#0E181B" fill-opacity=".88" stroke="#C9D3CC" stroke-opacity=".18"/>` + `<text x="240" y="288.5" text-anchor="middle" class="dl b" fill="${K.ink}">${esc(c[2])}</text>`; } }
-  if (S.scale) s += scale(16, 288 - (S.caps ? 22 : 0));
+  if (S.caps) { const c = S.caps.find(c => t >= c[0] && t < c[1]); s += `<rect x="-2" y="300" width="484" height="30" fill="#1B2A2E"/><line x1="-2" y1="300.5" x2="482" y2="300.5" stroke="#C9D3CC" stroke-opacity=".16"/>`; if (c) { const fs = Math.min(14, 464 / (c[2].length * 0.55)).toFixed(1); s += `<text x="240" y="${(315 + fs * 0.35).toFixed(1)}" text-anchor="middle" class="dl b" style="font-size:${fs}px" fill="${K.ink}">${esc(c[2])}</text>`; } }
+  if (S.scale) s += scale(16, 288);
   return s;
 };
 D.cards = (t, S) => {

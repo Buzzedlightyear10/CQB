@@ -906,7 +906,7 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     }
     const markSprites = []; root.traverse(o => { if (o.userData && o.userData.t0 !== undefined) markSprites.push(o); });
     // caption overlay
-    const cap = document.createElement('div'); cap.className = 'cap3d'; stage.appendChild(cap);
+    const cap = document.createElement('div'); cap.className = 'cap3d'; stage.after(cap); // a strip under the picture, never over it
     const hint = document.createElement('div'); hint.className = 'hint3d'; hint.textContent = 'Drag to rotate. Pinch or scroll to zoom. Double-tap to reset.'; stage.appendChild(hint);
     setTimeout(() => hint.classList.add('fade'), 3500);
     // ----- modes -----

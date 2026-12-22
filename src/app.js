@@ -41,6 +41,8 @@
   }
   function mountDiagram(el, id, still, spec) {
     el.innerHTML = window.DIAGRAM_DEFS + '<g class="dyn"></g>' + window.DIAGRAM_OVERLAY;
+    // Captions sit in a strip under the plan, not over it
+    if (el.classList.contains('plan')) el.setAttribute('viewBox', spec && spec.caps ? '0 0 480 326' : '0 0 480 300');
     const h = { el, g: el.querySelector('g.dyn'), id, start: performance.now(), still, spec, clock: !!(spec !== undefined || el.classList.contains('scene')) };
     diagramHost.list.push(h);
     h.g.innerHTML = D[id](reduce ? (still || 4) : 0, spec);
@@ -136,6 +138,7 @@
     if (a === 'test') return testView(b || '1');
     if (a === 'annex' && b) return annexView(b);
     if (a === 'kit') return kitView();
+    if (a === 'grade') return gradeView();
     return homeView();
   }
   window.addEventListener('hashchange', route);
@@ -194,6 +197,37 @@
   }
 
   // ---- mission checklist builder ----
+  // ---- Annex H: intelligence grading tool (NATO Admiralty Code plus currency, completeness and relevance) ----
+  function gradeView() {
+    const G = DATA.grade; if (!G) { location.hash = '#/'; return; }
+    let st; try { st = JSON.parse(localStorage.getItem('cqb-grade-v1') || 'null'); } catch (e) { }
+    if (!st) st = {};
+    const lvl = () => { const out = G.params.map(p => { const o = p.opts.find(x => x[0] === st[p.id]); return o ? { p, o, l: o[2] } : null; }); return out; };
+    function render() {
+      const R = lvl(), done = R.every(Boolean);
+      const worst = done ? Math.max(...R.map(r => r.l)) : 0, L = done ? G.levels[worst - 1] : null;
+      const limits = done ? R.filter(r => r.l === worst).map(r => r.p.name) : [];
+      const code = (st.rel || '?') + (st.cred || '?');
+      app.innerHTML = `<div class="kit grade">
+        <a class="back" href="#/">Course</a>
+        <h1>Intelligence grading</h1>
+        <p class="sub">${esc(G.intro)}</p>
+        ${G.params.map(p => `<fieldset class="kf"><legend>${esc(p.name)} <span class="kmulti">${esc(p.q)}</span></legend><div class="chips">${p.opts.map(o => `<button type="button" class="chip" data-g="${p.id}" data-v="${o[0]}" aria-pressed="${st[p.id] === o[0]}"><b>${esc(o[0].length <= 1 ? o[0] : '')}</b> ${esc(o[1])}</button>`).join('')}</div></fieldset>`).join('')}
+        <section class="gres ${done ? 'lv' + worst : ''}" aria-live="polite">
+          ${done ? `<p class="gcode">Grade <b>${esc(code)}</b></p><h2>${esc(L.name)}</h2><p>${esc(L.what)}</p>
+            <p class="glim"><b>Limited by:</b> ${esc(limits.join(', '))}. Improve ${limits.length > 1 ? 'these' : 'this'} first to raise your awareness.</p>
+            <h3>Planning</h3><ul>${L.plan.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+            <h3>Execution</h3><ul>${L.exec.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`
+            : `<p>Answer all ${G.params.length} questions to see the grade, the level of situational awareness and what it means for the operation.</p>`}
+        </section>
+        <p class="sub">${esc(G.note)}</p>
+        <div class="row"><button class="btn small" id="greset">Start again</button></div>
+      </div>`;
+      app.querySelectorAll('.chip').forEach(b => b.onclick = () => { st[b.dataset.g] = b.dataset.v; try { localStorage.setItem('cqb-grade-v1', JSON.stringify(st)); } catch (e) { } const y = window.scrollY; render(); window.scrollTo(0, y); });
+      $('#greset').onclick = () => { st = {}; try { localStorage.removeItem('cqb-grade-v1'); } catch (e) { } render(); };
+    }
+    render();
+  }
   function kitView() {
     const K = DATA.kit; if (!K) { location.hash = '#/'; return; }
     let st; try { st = JSON.parse(localStorage.getItem('cqb-kit-v1') || 'null'); } catch (e) { }
@@ -264,7 +298,7 @@
         <h1>Close Quarter<br>Battle</h1>
         <p class="lede">${esc(DATA.sub)}. Built for trainees with no experience at all.</p>
         <div class="row">
-          <a class="btn primary" href="#/lesson/${nextL.id}">${doneCount ? `Continue with lesson ${nextL.id}` : 'Start phase 1'}</a>
+          <a class="btn primary" href="#/lesson/${nextL.id}">${doneCount ? `Continue with lesson ${nextL.num || nextL.id}` : `Start phase ${BUILT[0].n}`}</a>
           <button class="btn" id="intro">Play the introduction</button>
           <a class="btn" href="#/kit">Mission checklist</a>
         </div>
@@ -303,7 +337,7 @@
     <section class="block">
       <h2>Reference annexes</h2>
       <ul class="annex">
-        ${DATA.annexes.map(a => { const ok = (DATA.refs && DATA.refs[a.id]) || (a.id === 'E' && DATA.cases) || (a.id === 'G' && DATA.kit); const href = a.id === 'G' ? '#/kit' : `#/annex/${a.id}`; return `<li><span class="aid">${a.id}</span><div><h3>${ok ? `<a href="${href}">${esc(a.name)}</a>` : esc(a.name)}</h3><p>${esc(a.note)}</p>${ok ? `<a class="btn small" href="${href}">Open annex ${a.id}</a>` : '<span class="tag soon">Coming in a later stage</span>'}</div></li>`; }).join('')}
+        ${DATA.annexes.map(a => { const ok = (DATA.refs && DATA.refs[a.id]) || (a.id === 'E' && DATA.cases) || (a.id === 'G' && DATA.kit) || (a.id === 'H' && DATA.grade); const href = a.id === 'G' ? '#/kit' : a.id === 'H' ? '#/grade' : `#/annex/${a.id}`; return `<li><span class="aid">${a.id}</span><div><h3>${ok ? `<a href="${href}">${esc(a.name)}</a>` : esc(a.name)}</h3><p>${esc(a.note)}</p>${ok ? `<a class="btn small" href="${href}">Open annex ${a.id}</a>` : '<span class="tag soon">Coming in a later stage</span>'}</div></li>`; }).join('')}
       </ul>
     </section>
 
@@ -346,18 +380,22 @@
     });
   }
 
+  function vidList(V, title) {
+    if (!V || !V.length) return '';
+    return `<details class="vids"><summary>${esc(title)} <span class="vn">${V.length}</span></summary><p class="vnote">These open on YouTube and need an internet connection. They are other trainers' material: where they differ from this course or your unit's SOPs, your SOPs take priority.</p><ul>${V.map(v => `<li><a href="${esc(v.url)}" target="_blank" rel="noopener">${esc(v.title)}</a><span class="vch">${esc(v.channel)}</span>${v.note ? `<span class="vwhy">${esc(v.note)}</span>` : ''}</li>`).join('')}</ul></details>`;
+  }
   function phaseItem(p) {
     const built = !!p.full;
     let lessons;
     if (built) {
       const t = prog.tests && prog.tests[p.n];
-      lessons = `<ol class="lessons">${p.full.map(l => `<li class="${prog.done[l.id] ? 'done' : ''}"><a href="#/lesson/${l.id}"><span class="lid">${l.id}</span><span class="lt">${esc(l.title)}${l.scenes.some(s => window.CQB3D && window.CQB3D.has3D(s)) ? ' <span class="t3">3D</span>' : ''}</span><span class="st">${prog.done[l.id] ? 'Done' : `${l.scenes.length} scenes`}</span></a></li>`).join('')}
+      lessons = `<ol class="lessons">${p.full.map(l => `<li class="${prog.done[l.id] ? 'done' : ''}"><a href="#/lesson/${l.id}"><span class="lid">${l.num || l.id}</span><span class="lt">${esc(l.title)}${l.scenes.some(s => window.CQB3D && window.CQB3D.has3D(s)) ? ' <span class="t3">3D</span>' : ''}</span><span class="st">${prog.done[l.id] ? 'Done' : `${l.scenes.length} scenes`}</span></a></li>`).join('')}
         <li class="test ${passed(p.n) ? 'done' : ''}"><a href="#/test/${p.n}"><span class="lid">Gate</span><span class="lt">Phase ${p.n} test</span><span class="st">${t ? `Best ${t.best}/${DATA.tests[p.n].length}` : `${DATA.tests[p.n].length} questions`}</span></a></li></ol>`;
     } else {
       lessons = `<ol class="lessons soonlist">${p.lessons.map((t, i) => `<li><span class="lid">${p.n}.${i + 1}</span><span class="lt">${esc(t)}</span></li>`).join('')}</ol>`;
     }
     const dn = built ? p.full.filter(l => prog.done[l.id]).length : 0;
-    const open = built && (p.n === 1 || dn > 0 || (BUILT.find(q => q.full.some(l => !prog.done[l.id])) || {}).n === p.n);
+    const open = built && (p === BUILT[0] || dn > 0 || (BUILT.find(q => q.full.some(l => !prog.done[l.id])) || {}).n === p.n);
     return `<li class="phase ${built ? 'built' : ''} ${open ? 'open' : ''}">
       <div class="node" aria-hidden="true">${p.n}</div>
       <div class="pbody">
@@ -370,6 +408,7 @@
           ${built ? `<div class="pbar"><span style="width:${Math.round(100 * dn / p.full.length)}%"></span></div>` : '<span class="tag soon">Coming in a later stage</span>'}
           ${lessons}
           <p class="gate"><strong>Gate.</strong> ${esc(p.gate)}</p>
+          ${vidList((DATA.videos && DATA.videos.phase && DATA.videos.phase[p.n]) || [], 'Watch: reference videos for this phase')}
         </div>
       </div>
     </li>`;
@@ -414,12 +453,12 @@
     <div class="player">
       <div class="ptop">
         <a class="back" href="${lesson.phase === 'E' ? '#/annex/E' : '#/'}">${lesson.phase === 'E' ? 'Case studies' : 'Course'}</a>
-        <div class="ptitle"><span class="lid">${lesson.id}</span> ${esc(lesson.title)}</div>
+        <div class="ptitle"><span class="lid">${lesson.num || lesson.id}</span> ${esc(lesson.title)}</div>
         <div class="dots" role="tablist" aria-label="Scenes">${lesson.scenes.map((s, i) => `<button class="dot" data-i="${i}" aria-label="Scene ${i + 1}: ${esc(s.h)}"></button>`).join('')}</div>
         <div class="lacts" role="group" aria-label="Lesson options">
           <button class="lb" id="lexplore" aria-pressed="${explore}">Explore freely</button>
           <button class="lb" id="lrestart">Restart lesson</button>
-          ${nextAny ? `<a class="lb" href="#/lesson/${nextAny.id}">Next lesson: ${nextAny.id}</a>` : '<a class="lb" href="#/">Back to the course</a>'}
+          ${nextAny ? `<a class="lb" href="#/lesson/${nextAny.id}">Next lesson: ${nextAny.num || nextAny.id}</a>` : '<a class="lb" href="#/">Back to the course</a>'}
         </div>
         <p class="exnote" ${explore ? '' : 'hidden'}>Explore mode: no questions and no auto-advance. Tap any scene, switch Plan or 3D, drag the view, slow it down or scrub. Press play if you want the narration.</p>
       </div>
@@ -434,6 +473,7 @@
           <h2 class="sh"></h2>
           <ul class="pts"></ul>
           <p class="cap" aria-live="off"></p>
+          ${vidList((DATA.videos && DATA.videos.lesson && DATA.videos.lesson[lesson.id]) || [], 'Watch: videos on this lesson')}
         </div>
       </div>
       <div class="controls" role="toolbar" aria-label="Lesson controls">
@@ -655,12 +695,12 @@
       const next = L[li + 1];
       const ov = $('.overlay', app); ov.hidden = false;
       ov.innerHTML = `<div class="dialog end" role="dialog" aria-modal="true" aria-labelledby="de">
-        <p class="dk">${lesson.phase === 'E' ? 'Case study' : 'Lesson'} ${lesson.id} complete</p>
+        <p class="dk">${lesson.phase === 'E' ? 'Case study' : 'Lesson'} ${lesson.num || lesson.id} complete</p>
         <h3 id="de">${esc(lesson.title)}</h3>
         <p class="aim">${esc(lesson.aim)}</p>
         <ul class="recap">${lesson.scenes.map(s => `<li><strong>${esc(s.h)}.</strong> ${esc(s.p.join('. '))}.</li>`).join('')}</ul>
         ${lesson.drill ? `<div class="drill"><p class="dk2">Now do it on the ground</p><p>${esc(lesson.drill.do)}</p><p class="std"><strong>Standard.</strong> ${esc(lesson.drill.std)}</p></div>` : ''}
-        <div class="row">${next ? `<a class="btn primary" href="#/lesson/${next.id}">Next: ${lesson.phase === 'E' ? 'case study' : 'lesson'} ${next.id}</a>` : (lesson.phase === 'E' ? '<a class="btn primary" href="#/annex/E">All case studies</a>' : `<a class="btn primary" href="#/test/${lesson.phase}">Take the phase ${lesson.phase} test</a>`)}
+        <div class="row">${next ? `<a class="btn primary" href="#/lesson/${next.id}">Next: ${lesson.phase === 'E' ? 'case study' : 'lesson'} ${next.num || next.id}</a>` : (lesson.phase === 'E' ? '<a class="btn primary" href="#/annex/E">All case studies</a>' : `<a class="btn primary" href="#/test/${lesson.phase}">Take the phase ${lesson.phase} test</a>`)}
         <button class="btn" id="replay">Replay this lesson</button><a class="btn" href="#/">Back to the course</a></div>
       </div>`;
       $('#replay').onclick = () => { ov.hidden = true; answered = {}; show(0, true); };

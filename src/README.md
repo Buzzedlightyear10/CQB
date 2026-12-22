@@ -7,11 +7,14 @@ Everything needed to rebuild the course at https://buzzedlightyear10.github.io/C
 | Files | What they are |
 |---|---|
 | `content.py` | Phases, their gates and the annex list |
-| `p2.py` … `p11.py` | Lessons, one file per phase (phase 1 is in `content.py`) |
+| `p0.py`, `p2.py` … `p11.py` | Lessons, one file per phase (phase 1 is in `content.py`). Phase 0 is weapon fundamentals with the entry standards |
+| `additions.py` | Lessons added into the middle of a phase (`ADD = [(after_id, lesson)]`) and their test questions (`TEST_ADD`) |
+| `videos.py` | Reference videos on YouTube, by phase and by lesson. Check each link with YouTube's oEmbed before adding it |
+| `grade.py` | Annex H: the intelligence grading tool (NATO source and information grades plus currency, completeness and relevance) |
 | `cases.py` | Case studies |
 | `kit.py` | Mission checklist builder (choices and items with conditions) |
 | `refs.py` | Annex reference material |
-| `hi1.py` … `hi12.py` | Hindi narration text, keyed `"<lesson>_<scene>"` |
+| `hi1.py` … `hi13.py` | Hindi narration text, keyed `"<lesson>_<scene>"` |
 | `tts_text.py` | Welcome narration |
 | `app.js`, `template.html` | The app: pages, player, narration sync, Film view, offline saving |
 | `diagrams.js` | 2D animated diagrams (plans, flows, cards, matrices, timing charts) |
@@ -21,7 +24,7 @@ Everything needed to rebuild the course at https://buzzedlightyear10.github.io/C
 | `beats.py`, `callouts.py`, `timing.py` | Keep each animation in step with its narration |
 | `sw_template.js`, `icon-*.png`, `cover.jpg` | Offline app (service worker), icons, cover photo |
 | `audio_d/`, `audio_hi/` | Original narration, English (`bm_daniel`) and Hindi (`hm_psi`) |
-| `ttsd.py`, `ttsh.py` | Narration generators (Kokoro TTS) |
+| `ttsd.py`, `ttsh.py`, `gen_new.py` | Narration generators (Kokoro TTS). `gen_new.py` makes only the clips that are missing |
 | `blender/cqb_build.py`, `scenes3d.json` | Blender builder for the films |
 | `desktop/` | Windows desktop app (Electron) |
 
@@ -41,6 +44,7 @@ A lesson in `pN.py` looks like this:
 
 - Diagram types (`d`): `plan` (animated floor plan with people, sectors, shots and captions), `flow`, `cards`, `matrix`, `sync` and others. Copy a scene of the same type as a starting point.
 - **Don't renumber existing lessons.** Narration audio, Hindi text, films and sync data are keyed by lesson id and scene number. Add new lessons with new ids.
+- To put a new lesson in the middle of a phase, give it an unused id (for example `9.14`) and add it to `ADD` in `additions.py` after the lesson it should follow. The app shows display numbers by position (`9.14` placed after `9.8` shows as 9.12), while ids stay fixed underneath.
 - Every scene needs Hindi narration in the matching `hiN.py` file: very simple Hindi, using English words where the Hindi term would be advanced.
 
 ## Narration

@@ -4,6 +4,11 @@ COURSE_TITLE = "Close Quarter Battle"
 COURSE_SUB = "From first contact with a weapon to special operations in cities, buildings and tunnels"
 
 PHASES = [
+    {"n": 0, "name": "Weapon fundamentals", "weeks": 2, "status": "built",
+     "aim": "Before any room work: safe, accurate and fast with rifle and pistol, tested against set standards on a flat range.",
+     "gate": "Every entry standard in lesson 0.7 met in two of three attempts, with zero safety faults. Phase test 80% or more.",
+     "lessons": ["Range safety and discipline", "Marksmanship fundamentals", "Zeroing and reading your groups", "Rifle handling and manipulations",
+                 "The pistol and transitions", "Positions, movement and multiple targets", "The programme and the entry standards"]},
     {"n": 1, "name": "Foundations", "weeks": 2, "status": "built",
      "aim": "Turn a trainee with no experience into a safe individual who can move, shoot and think at close range.",
      "gate": "Phase test 80% or more. Dry weapon-handling check with zero safety faults. Solo pie-slicing walk-through passed.",
@@ -79,6 +84,7 @@ ANNEXES = [
      "note": "Mumbai 2008, Fallujah 2004, Abbottabad 2011, Paris 2015, Mosul 2016 to 2017 and Marawi 2017."},
     {"id": "F", "name": "Specialist employment guide", "status": "next", "note": "How signallers, breachers, snipers, medics, drone pilots, dog teams and other enablers are planned for and used in each kind of operation."},
     {"id": "G", "name": "Mission checklist builder", "status": "next", "note": "Choose the operation, way in, role and skills. Get a complete checklist down to the smallest item."},
+    {"id": "H", "name": "Intelligence grading tool", "status": "next", "note": "Grade a report with the NATO system, add currency, completeness and relevance, and see the level of situational awareness and what it means for the plan."},
 ]
 
 # Each scene: diagram id, heading, on-screen points, narration (read aloud and shown as captions).

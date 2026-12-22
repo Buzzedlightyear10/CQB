@@ -1029,6 +1029,10 @@ def build_scene(rec, res=(1280, 800), samples=8):
             p = wi['ob'].matrix_world @ Vector(v); bb_min = Vector(map(min, bb_min, p)); bb_max = Vector(map(max, bb_max, p))
     if not C.walls:
         bb_min, bb_max = Vector((-6, -4, 0)), Vector((6, 4, 2.4))
+    if S.get('wide') and not isM3:  # frame the whole approach, not just the rooms
+        pts = [k[1:3] for a in S.get('actors', []) for k in a.get('p', [])] + [b[0:2] for b in S.get('boxes', [])] + [t[0:2] for t in S.get('thin', [])] + [t[2:4] for t in S.get('thin', [])]
+        for x, y in pts:
+            q = W(x, y); bb_min = Vector((min(bb_min.x, q[0]), min(bb_min.y, q[1]), bb_min.z)); bb_max = Vector((max(bb_max.x, q[0]), max(bb_max.y, q[1]), bb_max.z))
     ctr = (bb_min + bb_max) / 2; size = bb_max - bb_min
     R0 = (max(size.x, size.y, size.z * 1.3) * 1.55 + 4) if isM3 else (max(size.x * 0.95, size.y * 1.25) + 3.5)
     C.view = {'az': S.get('az', -0.62), 'el': S.get('el', 0.42 if isM3 else 0.92), 'r': S.get('dist', R0), 'tx': ctr.x, 'ty': ctr.y, 'tz': ctr.z * 0.8 if isM3 else 0.0}
