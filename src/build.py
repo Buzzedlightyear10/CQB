@@ -206,7 +206,7 @@ for k, v in fonts.items(): html = html.replace(k, _b64(v))
 html = html.replace('__ART__', ''.join(f'  --art-{p[4:-5]}:url(data:image/webp;base64,{_b64(p)});\n' for p in sorted(glob.glob('art-*.webp'))))
 import base64 as _b64
 _nph = len([p for p in phases if p.get('full')]); _nls = sum(len(p.get('full') or []) for p in phases)
-html = html.replace('__COVER__', 'data:image/jpeg;base64,' + _b64.b64encode(open('cover.jpg','rb').read()).decode()).replace('__NPH__', str(_nph)).replace('__NLS__', str(_nls))
+html = html.replace('__COVER__', 'data:image/jpeg;base64,' + _b64.b64encode(open('cover.jpg','rb').read()).decode()).replace('__HERO__', 'data:image/jpeg;base64,' + _b64.b64encode(open('hero.jpg','rb').read()).decode()).replace('__NPH__', str(_nph)).replace('__NLS__', str(_nls))
 html = html.replace('__DATA__', json.dumps(data, ensure_ascii=False).replace('</', '<\\/'))
 if os.environ.get('INERT', '1') == '1' and not AFILES:
     # Keep clips out of the JavaScript parser: inert text blocks at the end of the page, decoded only when played.

@@ -23,7 +23,7 @@ Everything needed to rebuild the course at https://buzzedlightyear10.github.io/C
 | `doctrine.py`, `fixes.py`, `wallcheck*.py` | Automatic entry choreography (pie, corners, L) and path fixes |
 | `beats.py`, `callouts.py`, `timing.py` | Keep each animation in step with its narration |
 | `art-*.webp` | Emblem artwork (white on transparent; `flag` has its own colour). The app picks them by name |
-| `sw_template.js`, `icon-*.png`, `cover.jpg` | Offline app (service worker), icons, cover photo |
+| `sw_template.js`, `icon-*.png`, `cover.jpg`, `hero.jpg` | Offline app (service worker), icons, the opening screen photo and the home page photo |
 | `audio_d/`, `audio_hi/` | Original narration, English (`bm_daniel`) and Hindi (`hm_psi`) |
 | `ttsd.py`, `ttsh.py`, `gen_new.py` | Narration generators (Kokoro TTS). `gen_new.py` makes only the clips that are missing |
 | `blender/cqb_build.py`, `scenes3d.json` | Blender builder for the films |
