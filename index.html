@@ -37,6 +37,7 @@ html{background:var(--ground);color:var(--ink);font:16px/1.55 var(--body);-webki
 body{margin:0;min-height:100vh}
 a{color:inherit}
 :focus-visible{outline:2px solid var(--yellow);outline-offset:2px}
+.ptitle:focus,h1:focus{outline:0} /* titles take focus when a page opens; they are not controls */
 h1,h2,h3{font-family:var(--disp);font-weight:700;line-height:1.05;margin:0;letter-spacing:.005em}
 #app{max-width:1080px;margin:0 auto;padding:0 18px 60px}
 
@@ -280,9 +281,11 @@ html{overflow-x:clip}
 .back:hover{color:var(--ink)}
 .ptitle{font:700 20px var(--disp);flex:1;min-width:200px}
 .dots{display:flex;gap:6px}
-.dot{width:26px;height:8px;border-radius:4px;border:0;background:var(--panel);cursor:pointer;padding:0}
-.dot.seen{background:rgba(90,169,230,.45)}
-.dot.cur{background:var(--blue)}
+/* A thin bar to look at, a taller button to press. */
+.dot{width:26px;height:28px;border:0;background:none;cursor:pointer;padding:0}
+.dot::before{content:"";display:block;height:8px;border-radius:4px;background:var(--panel)}
+.dot.seen::before{background:rgba(90,169,230,.45)}
+.dot.cur::before{background:var(--blue)}
 .stage{display:grid;gap:18px;padding-top:16px}
 .fig{border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .fig{position:relative}
@@ -6989,7 +6992,10 @@ D.bars = (t, S) => {
   const LANGS = DATA.langs || ['en', 'hi'];
   const HAS_EN = LANGS.includes('en');
   if (narr === 'en' && !HAS_EN) narr = HAS_HI ? 'hi' : 'off';
-  const NARR_LABEL = { en: '<span class="lg">Voice: </span>English', hi: '<span class="lg">Voice: </span>हिंदी', off: '<span class="lg">Voice: </span>Silent' };
+  const NARR_LABEL = { en: '<span class="lg">Voice: </span>English', hi: '<span class="lg">Voice: </span><span lang="hi">हिंदी</span>', off: '<span class="lg">Voice: </span>Silent' };
+  // Spoken names for the voice and speed buttons: they carry the current value.
+  const narrName = () => 'Voice: ' + { en: 'English', hi: 'Hindi (हिंदी)', off: 'Silent' }[narr];
+  const rateName = () => `Playback speed: ${rate}×`;
   try { if (DATA.mobile || matchMedia('(pointer:coarse)').matches) document.documentElement.classList.add('m'); } catch (e) { }
   function nextNarr() { const order = [HAS_EN && 'en', HAS_HI && 'hi', 'off'].filter(Boolean); narr = order[(order.indexOf(narr) + 1) % order.length]; try { localStorage.setItem('cqb-narr', narr); } catch (e) { } return narr; }
   const RATES = [0.75, 1, 1.25, 1.5];
@@ -7043,7 +7049,18 @@ D.bars = (t, S) => {
   }
 
   // ---- router ----
+  const SITE = document.title;
+  let routed = false;
+  // Name the page after the view and, except on first load, move focus to its title so screen reader and keyboard users land there.
   function route() {
+    openView();
+    const h = $('.ptitle, .kit h1', app);
+    document.title = h ? `${h.textContent.trim()} · CQB Training` : SITE;
+    const to = h || $('.hh h1', app);
+    if (routed && to && !app.contains(document.activeElement)) { to.tabIndex = -1; to.focus({ preventScroll: true }); }
+    routed = true;
+  }
+  function openView() {
     if (app.dataset.view === 'home') homeY = window.scrollY;
     app.dataset.view = ''; document.body.classList.remove('home');
     app.dataset.ok = '1';
@@ -7123,29 +7140,36 @@ D.bars = (t, S) => {
     let st; try { st = JSON.parse(localStorage.getItem('cqb-grade-v1') || 'null'); } catch (e) { }
     if (!st) st = {};
     const lvl = () => { const out = G.params.map(p => { const o = p.opts.find(x => x[0] === st[p.id]); return o ? { p, o, l: o[2] } : null; }); return out; };
-    function render() {
+    function result() {
       const R = lvl(), done = R.every(Boolean);
       const worst = done ? Math.max(...R.map(r => r.l)) : 0, L = done ? G.levels[worst - 1] : null;
       const limits = done ? R.filter(r => r.l === worst).map(r => r.p.name) : [];
       const code = (st.rel || '?') + (st.cred || '?');
+      return { cls: 'gres' + (done ? ' lv' + worst : ''), html: done ? `<p class="gcode">Grade <b>${esc(code)}</b></p><h2>${esc(L.name)}</h2><p>${esc(L.what)}</p>
+            <p class="glim"><b>Limited by:</b> ${esc(limits.join(', '))}. Improve ${limits.length > 1 ? 'these' : 'this'} first to raise your awareness.</p>
+            <h3>Planning</h3><ul>${L.plan.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+            <h3>Execution</h3><ul>${L.exec.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`
+            : `<p>Answer all ${G.params.length} questions to see the grade, the level of situational awareness and what it means for the operation.</p>` };
+    }
+    // Choices change the page in place: redrawing it would lose keyboard focus and silence the live region.
+    function update() {
+      app.querySelectorAll('.chip').forEach(b => b.setAttribute('aria-pressed', st[b.dataset.g] === b.dataset.v));
+      const r = result(), out = $('.gres', app); out.className = r.cls; out.innerHTML = r.html;
+    }
+    function render() {
+      const r = result();
       app.innerHTML = `<div class="kit grade">
         <a class="back" href="#/">Course</a>
         ${emblem('overwatch', 'pg-em')}
         <h1>Intelligence grading</h1>
         <p class="sub">${esc(G.intro)}</p>
         ${G.params.map(p => `<fieldset class="kf"><legend>${esc(p.name)} <span class="kmulti">${esc(p.q)}</span></legend><div class="chips">${p.opts.map(o => `<button type="button" class="chip" data-g="${p.id}" data-v="${o[0]}" aria-pressed="${st[p.id] === o[0]}"><b>${esc(o[0].length <= 1 ? o[0] : '')}</b> ${esc(o[1])}</button>`).join('')}</div></fieldset>`).join('')}
-        <section class="gres ${done ? 'lv' + worst : ''}" aria-live="polite">
-          ${done ? `<p class="gcode">Grade <b>${esc(code)}</b></p><h2>${esc(L.name)}</h2><p>${esc(L.what)}</p>
-            <p class="glim"><b>Limited by:</b> ${esc(limits.join(', '))}. Improve ${limits.length > 1 ? 'these' : 'this'} first to raise your awareness.</p>
-            <h3>Planning</h3><ul>${L.plan.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
-            <h3>Execution</h3><ul>${L.exec.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`
-            : `<p>Answer all ${G.params.length} questions to see the grade, the level of situational awareness and what it means for the operation.</p>`}
-        </section>
+        <section class="${r.cls}" aria-live="polite">${r.html}</section>
         <p class="sub">${esc(G.note)}</p>
         <div class="row"><button class="btn small" id="greset">Start again</button></div>
       </div>`;
-      app.querySelectorAll('.chip').forEach(b => b.onclick = () => { st[b.dataset.g] = b.dataset.v; try { localStorage.setItem('cqb-grade-v1', JSON.stringify(st)); } catch (e) { } const y = window.scrollY; render(); window.scrollTo(0, y); });
-      $('#greset').onclick = () => { st = {}; try { localStorage.removeItem('cqb-grade-v1'); } catch (e) { } render(); };
+      app.querySelectorAll('.chip').forEach(b => b.onclick = () => { st[b.dataset.g] = b.dataset.v; try { localStorage.setItem('cqb-grade-v1', JSON.stringify(st)); } catch (e) { } update(); });
+      $('#greset').onclick = () => { st = {}; try { localStorage.removeItem('cqb-grade-v1'); } catch (e) { } update(); };
     }
     render();
   }
@@ -7512,14 +7536,16 @@ D.bars = (t, S) => {
     const callsNow = () => { const s = lesson.scenes[si]; return (narrSrc === 'audio' && audio.dataset.k && audio.dataset.k.startsWith('hi:') && s.calloutsH) ? s.calloutsH : s.callouts; };
     const startSync = (src, dur) => { narrSrc = src; if (src === 'timer') { tStart = performance.now(); tDur = dur; } attachFollow(); };
     const narrActive = () => narrSrc === 'audio' ? !audio.paused : narrSrc === 'timer' ? !!timer : false;
-    const attachFollow = () => { if (explore) { CLK.follow = null; return; } CLK.paused = false; const B = beatsNow(); CLK.follow = B ? () => { const f = narrF(); return f == null ? null : warp(B, f); } : null; };
+    // The animation button's text and spoken name always say what it will do next.
+    const pauseLabel = () => { const b = $('#apause', app), t = CLK.paused ? 'Play' : 'Pause'; b.textContent = t; b.setAttribute('aria-label', t + ' animation'); };
+    const attachFollow = () => { if (explore) { CLK.follow = null; return; } CLK.paused = false; pauseLabel(); const B = beatsNow(); CLK.follow = B ? () => { const f = narrF(); return f == null ? null : warp(B, f); } : null; };
 
     app.innerHTML = `
     <div class="player">
       <div class="ptop">
         <a class="back" href="${lesson.phase === 'E' ? '#/annex/E' : '#/'}">${lesson.phase === 'E' ? 'Case studies' : 'Course'}</a>
         <div class="ptitle"><span class="lid">${lesson.num || lesson.id}</span> ${esc(lesson.title)}</div>
-        <div class="dots" role="tablist" aria-label="Scenes">${lesson.scenes.map((s, i) => `<button class="dot" data-i="${i}" aria-label="Scene ${i + 1}: ${esc(s.h)}"></button>`).join('')}</div>
+        <div class="dots" role="group" aria-label="Scenes">${lesson.scenes.map((s, i) => `<button class="dot" data-i="${i}" aria-label="Scene ${i + 1}: ${esc(s.h)}"></button>`).join('')}</div>
         <div class="lacts" role="group" aria-label="Lesson options">
           <button class="lb" id="lexplore" aria-pressed="${explore}">Explore freely</button>
           <button class="lb" id="lrestart">Restart lesson</button>
@@ -7545,9 +7571,9 @@ D.bars = (t, S) => {
         <button class="ctl" id="prev" aria-label="Previous scene"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
         <button class="ctl play" id="play" aria-label="Play"><svg viewBox="0 0 24 24" class="i-play"><path d="M7 4v16l13-8z"/></svg><svg viewBox="0 0 24 24" class="i-pause"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button>
         <button class="ctl" id="next" aria-label="Next scene"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
-        <button class="ctl txt" id="rate" aria-label="Playback speed">${rate}×</button>
+        <button class="ctl txt" id="rate" aria-label="${rateName()}">${rate}×</button>
         <button class="ctl txt" id="cc" aria-pressed="true" aria-label="Captions"><span class="lg">Captions</span><span class="sm">CC</span></button>
-        <button class="ctl txt" id="narr" aria-label="Narration language or off">${NARR_LABEL[narr]}</button>
+        <button class="ctl txt" id="narr" aria-label="${narrName()}">${NARR_LABEL[narr]}</button>
       </div>
       <div class="overlay" hidden></div>
     </div>`;
@@ -7556,11 +7582,11 @@ D.bars = (t, S) => {
     let sentences = [], dh = null;
 
     let loopLen = 10;
-    $('#apause').onclick = (e) => { CLK.follow = null; CLK.paused = !CLK.paused; e.currentTarget.textContent = CLK.paused ? 'Play' : 'Pause'; };
+    $('#apause').onclick = () => { CLK.follow = null; CLK.paused = !CLK.paused; pauseLabel(); };
     app.querySelectorAll('.sp').forEach(b => b.onclick = () => { CLK.follow = null; CLK.speed = +b.dataset.s; app.querySelectorAll('.sp').forEach(x => x.setAttribute('aria-pressed', x === b)); });
     const scrub = $('#ascrub');
-    $('#async').onclick = () => { if (CLK.follow || !narrSrc) return; CLK.speed = 1; app.querySelectorAll('.sp').forEach(x => x.setAttribute('aria-pressed', x.dataset.s === '1')); $('#apause').textContent = 'Pause'; attachFollow(); };
-    scrub.oninput = () => { CLK.follow = null; CLK.t = +scrub.value; CLK.paused = true; $('#apause').textContent = 'Play'; };
+    $('#async').onclick = () => { if (CLK.follow || !narrSrc) return; CLK.speed = 1; app.querySelectorAll('.sp').forEach(x => x.setAttribute('aria-pressed', x.dataset.s === '1')); attachFollow(); };
+    scrub.oninput = () => { CLK.follow = null; CLK.t = +scrub.value; CLK.paused = true; pauseLabel(); };
     const callEl = $('.callout');
     (function syncScrub() {
       if (!document.body.contains(scrub)) return;
@@ -7639,21 +7665,25 @@ D.bars = (t, S) => {
     }
     app.querySelectorAll('.vtb').forEach(b => b.onclick = () => { if (lesson.scenes[si].d === 'plan') { pref = b.dataset.v; try { localStorage.setItem('cqb-view2', pref); } catch (e) { } } else cards2d = b.dataset.v === '2d'; setView(lesson.scenes[si], b.dataset.v); });
     function setPlaying(p) { playing = p; $('#play').classList.toggle('on', p); $('#play').setAttribute('aria-label', p ? 'Pause' : 'Play'); }
+    function drawCaptions(s) {
+      const hi = narr === 'hi' && !!s.nh, text = hi ? s.nh : s.n;
+      sentences = text.match(/[^.!?।]+[.!?।]+/g) || [text];
+      cap.lang = hi ? 'hi' : 'en';
+      cap.innerHTML = sentences.map((x, k) => `<span data-k="${k}">${esc(x.trim())} </span>`).join('');
+    }
     function show(i, autoplay) {
       stopAudio();
       si = i; const s = lesson.scenes[i];
-      clearDiagrams(); stop3D(); stopFilm(); CLK.reset(); CLK.paused = false; $('#apause').textContent = 'Pause';
+      clearDiagrams(); stop3D(); stopFilm(); CLK.reset(); CLK.paused = false; pauseLabel();
       loopLen = Math.max((s.m3 && s.m3.loop) || (s.s3 && s.s3.loop) || (s.s && s.s.loop) || 10, s.beats ? s.beats[s.beats.length - 1][1] + 0.1 : 0); $('#ascrub').max = loopLen;
       dh = mountDiagram(fig, s.d, s.still, s.s);
       setView(s);
       $('.count', app).textContent = `Scene ${i + 1} of ${lesson.scenes.length}`;
       $('.sh', app).textContent = s.h;
       $('.pts', app).innerHTML = s.p.map(x => `<li>${esc(x)}</li>`).join('');
-      const ntext = (narr === 'hi' && s.nh) ? s.nh : s.n;
-      sentences = ntext.match(/[^.!?।]+[.!?।]+/g) || [ntext];
-      cap.innerHTML = sentences.map((x, k) => `<span data-k="${k}">${esc(x.trim())} </span>`).join('');
+      drawCaptions(s);
       cap.hidden = !captions;
-      app.querySelectorAll('.dot').forEach((d, k) => { d.classList.toggle('cur', k === i); d.classList.toggle('seen', k < i); });
+      app.querySelectorAll('.dot').forEach((d, k) => { d.classList.toggle('cur', k === i); d.classList.toggle('seen', k < i); if (k === i) d.setAttribute('aria-current', 'step'); else d.removeAttribute('aria-current'); });
       $('#prev').disabled = i === 0;
       if (autoplay) play(); else setPlaying(false);
     }
@@ -7732,15 +7762,25 @@ D.bars = (t, S) => {
       if (si < lesson.scenes.length - 1) show(si + 1, true);
       else finish();
     }
+    // Dialogs: everything behind is inert while one is open, so focus stays inside. Escape closes it (see onkeydown).
+    const behind = on => [...$('.player', app).children].forEach(x => { if (!x.classList.contains('overlay')) x.inert = on; });
+    function openDialog(html) {
+      const max = $('.fig.max .fsb', app); if (max) max.click(); // the expanded picture would cover the dialog
+      const ov = $('.overlay', app); ov.innerHTML = html; ov.hidden = false; behind(true);
+      return ov;
+    }
+    function closeDialog() {
+      const ov = $('.overlay', app); if (ov.hidden) return;
+      ov.hidden = true; behind(false); $('#play').focus({ preventScroll: true });
+    }
     function ask(chk) {
-      const ov = $('.overlay', app), ci = lesson.checks.indexOf(chk);
-      ov.hidden = false;
-      ov.innerHTML = `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dq">
+      const ci = lesson.checks.indexOf(chk);
+      const ov = openDialog(`<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dq">
         <p class="dk">Decision point</p>
         <h3 id="dq">${esc(chk.q)}</h3>
         <div class="opts">${shuffle(chk.o.length).map(k => `<button class="opt" data-k="${k}">${esc(chk.o[k])}</button>`).join('')}</div>
         <div class="fb" hidden></div>
-      </div>`;
+      </div>`);
       ov.querySelector('.opt').focus();
       ov.querySelectorAll('.opt').forEach(b => b.onclick = () => {
         const k = +b.dataset.k, ok = k === chk.a;
@@ -7749,9 +7789,9 @@ D.bars = (t, S) => {
         const fb = ov.querySelector('.fb'); fb.hidden = false;
         fb.innerHTML = `<p class="${ok ? 'okt' : 'not'}">${ok ? 'Correct.' : 'Not this time.'}</p><p>${esc(chk.e)}</p>
           <div class="row">${ok ? '<button class="btn primary" id="go">Continue</button>' : `<button class="btn primary" id="again">Watch that part again</button><button class="btn" id="retry">Answer again</button>`}</div>`;
-        if (ok) { answered[ci] = true; $('#go').onclick = () => { ov.hidden = true; advance(); }; $('#go').focus(); }
+        if (ok) { answered[ci] = true; $('#go').onclick = () => { closeDialog(); advance(); }; $('#go').focus(); }
         else {
-          $('#again').onclick = () => { ov.hidden = true; show(chk.after, true); };
+          $('#again').onclick = () => { closeDialog(); show(chk.after, true); };
           $('#retry').onclick = () => ask(chk);
           $('#again').focus();
         }
@@ -7761,8 +7801,7 @@ D.bars = (t, S) => {
       stopAudio(); setPlaying(false);
       prog.done[lesson.id] = true; save();
       const next = L[li + 1];
-      const ov = $('.overlay', app); ov.hidden = false;
-      ov.innerHTML = `<div class="dialog end" role="dialog" aria-modal="true" aria-labelledby="de">
+      const ov = openDialog(`<div class="dialog end" role="dialog" aria-modal="true" aria-labelledby="de">
         ${emblem(EMBLEM[lesson.phase], 'dg-em')}
         <p class="dk">${lesson.phase === 'E' ? 'Case study' : 'Lesson'} ${lesson.num || lesson.id} complete</p>
         <h3 id="de">${esc(lesson.title)}</h3>
@@ -7771,8 +7810,8 @@ D.bars = (t, S) => {
         ${lesson.drill ? `<div class="drill"><p class="dk2">Now do it on the ground</p><p>${esc(lesson.drill.do)}</p><p class="std"><strong>Standard.</strong> ${esc(lesson.drill.std)}</p></div>` : ''}
         <div class="row">${next ? `<a class="btn primary" href="#/lesson/${next.id}">Next: ${lesson.phase === 'E' ? 'case study' : 'lesson'} ${next.num || next.id}</a>` : (lesson.phase === 'E' ? '<a class="btn primary" href="#/annex/E">All case studies</a>' : `<a class="btn primary" href="#/test/${lesson.phase}">Take the phase ${lesson.phase} test</a>`)}
         <button class="btn" id="replay">Replay this lesson</button><a class="btn" href="#/">Back to the course</a></div>
-      </div>`;
-      $('#replay').onclick = () => { ov.hidden = true; answered = {}; show(0, true); };
+      </div>`);
+      $('#replay').onclick = () => { closeDialog(); answered = {}; show(0, true); };
       ov.querySelector('.btn').focus();
     }
 
@@ -7780,17 +7819,19 @@ D.bars = (t, S) => {
     $('#lexplore').onclick = (e) => {
       explore = !explore; try { sessionStorage.setItem('cqb-explore', explore ? '1' : '0'); } catch (er) { }
       e.currentTarget.setAttribute('aria-pressed', explore); $('.exnote').hidden = !explore;
-      if (explore) { CLK.follow = null; stopAudio(); setPlaying(false); const ov = $('.overlay', app); if (ov) ov.hidden = true; }
+      if (explore) { CLK.follow = null; stopAudio(); setPlaying(false); closeDialog(); }
     };
-    $('#lrestart').onclick = () => { const ov = $('.overlay', app); if (ov) ov.hidden = true; answered = {}; show(0, !explore); window.scrollTo(0, 0); };
+    $('#lrestart').onclick = () => { closeDialog(); answered = {}; show(0, !explore); window.scrollTo(0, 0); };
     $('#next').onclick = () => { if (si < lesson.scenes.length - 1) show(si + 1, playing); else finish(); };
     $('#prev').onclick = () => { if (si > 0) show(si - 1, playing); };
-    $('#rate').onclick = (e) => { rate = RATES[(RATES.indexOf(rate) + 1) % RATES.length]; e.currentTarget.textContent = `${rate}×`; audio.playbackRate = rate; };
+    $('#rate').onclick = (e) => { rate = RATES[(RATES.indexOf(rate) + 1) % RATES.length]; e.currentTarget.textContent = `${rate}×`; e.currentTarget.setAttribute('aria-label', rateName()); audio.playbackRate = rate; };
     $('#cc').onclick = (e) => { captions = !captions; cap.hidden = !captions; e.currentTarget.setAttribute('aria-pressed', captions); };
-    $('#narr').onclick = (e) => { const was = playing; nextNarr(); e.currentTarget.innerHTML = NARR_LABEL[narr]; stopAudio(); const s = lesson.scenes[si]; const t = (narr === 'hi' && s.nh) ? s.nh : s.n; sentences = t.match(/[^.!?।]+[.!?।]+/g) || [t]; cap.innerHTML = sentences.map((x, k) => `<span data-k="${k}">${esc(x.trim())} </span>`).join(''); if (was) play(); else setPlaying(false); };
+    $('#narr').onclick = (e) => { const was = playing; nextNarr(); e.currentTarget.innerHTML = NARR_LABEL[narr]; e.currentTarget.setAttribute('aria-label', narrName()); stopAudio(); drawCaptions(lesson.scenes[si]); if (was) play(); else setPlaying(false); };
     app.querySelectorAll('.dot').forEach(d => d.onclick = () => show(+d.dataset.i, playing));
     document.onkeydown = (e) => {
-      if (!$('.player', app) || !$('.overlay', app).hidden || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!$('.player', app)) return;
+      if (!$('.overlay', app).hidden) { if (e.key === 'Escape') closeDialog(); return; }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.target.closest && (e.target.closest('input') || (e.key === ' ' && e.target.closest('button,a,summary')))) return;
       if (e.key === ' ') { e.preventDefault(); playing ? pause() : play(); }
       if (e.key === 'ArrowRight') $('#next').click();
