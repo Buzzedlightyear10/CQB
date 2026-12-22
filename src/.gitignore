@@ -1,0 +1,6 @@
+audio_m*/
+__pycache__/
+proc.json
+timing.json
+films/
+*.wav

@@ -1,0 +1,14 @@
+const ResEdit = require('resedit'), fs = require('fs');
+const exePath = process.argv[2];
+const exe = ResEdit.NtExecutable.from(fs.readFileSync(exePath), { ignoreCert: true });
+const res = ResEdit.NtExecutableResource.from(exe);
+const ico = ResEdit.Data.IconFile.from(fs.readFileSync('icon.ico'));
+const groups = ResEdit.Resource.IconGroupEntry.fromEntries(res.entries);
+const id = groups.length ? groups[0].id : 1, lang = groups.length ? groups[0].lang : 1033;
+ResEdit.Resource.IconGroupEntry.replaceIconsForResource(res.entries, id, lang, ico.icons.map(i => i.data));
+const vi = ResEdit.Resource.VersionInfo.fromEntries(res.entries)[0];
+vi.setStringValues({ lang: 1033, codepage: 1200 }, { ProductName: 'CQB Training', FileDescription: 'CQB Training', CompanyName: 'CQB Training', OriginalFilename: 'CQB Training.exe', InternalName: 'CQB Training' });
+vi.setFileVersion(1, 0, 0, 0); vi.setProductVersion(1, 0, 0, 0); vi.outputToResourceEntries(res.entries);
+res.outputResource(exe);
+fs.writeFileSync(exePath, Buffer.from(exe.generate()));
+console.log('icon set');
