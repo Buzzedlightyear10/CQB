@@ -128,6 +128,8 @@ h1,h2,h3{font-family:var(--disp);font-weight:700;line-height:1.05;margin:0;lette
 .fig{position:relative}
 .figbar{display:flex;align-items:center;gap:10px;padding:6px 8px 6px 12px;min-height:48px;background:var(--panel2);border-bottom:1px solid var(--line)}
 .vt{margin-left:auto;flex:none;display:flex;background:rgba(14,24,27,.88);border:1px solid var(--line);border-radius:999px;padding:3px;gap:2px;backdrop-filter:blur(4px)}
+.vt[hidden]{display:none}
+.hero-fig .vt{width:max-content;margin:8px 8px 8px auto}
 .vtb{border:0;background:transparent;color:var(--muted);font:600 13px var(--body);padding:7px 14px;border-radius:999px;cursor:pointer;min-height:34px}
 .vtb[aria-pressed="true"]{background:var(--blue);color:#0C1A22}
 .view3d{position:relative;background:#101A1D;line-height:0}
@@ -5526,7 +5528,7 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     const S = isM3 ? scene.m3 : (scene.s3 || scene.s);
     const renderer = new T.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: !!opts.keep, powerPreference: 'high-performance' });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFSoftShadowMap;
+    renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFShadowMap;
     renderer.outputColorSpace = T.SRGBColorSpace; renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
     const stage = document.createElement('div'); stage.className = 'stage3d'; host.appendChild(stage); stage.appendChild(renderer.domElement);
     const sc = new T.Scene(); sc.background = new T.Color(0x101A1D); sc.fog = new T.Fog(0xC4CDCF, 45, 150);
@@ -5693,7 +5695,7 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     // controls
     const el = renderer.domElement; el.style.touchAction = 'none';
     const ptrs = new Map(); let lastD = 0, lastTap = 0;
-    el.addEventListener('pointerdown', e => { el.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]); const n = performance.now(); if (n - lastTap < 300) { Object.assign(view, home); free = false; state.yaw = 0; state.pitch = 0; } lastTap = n; });
+    el.addEventListener('pointerdown', e => { el.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]); const n = performance.now(); if (ptrs.size > 1) { lastTap = 0; return; } if (n - lastTap < 300) { Object.assign(view, home); free = false; state.yaw = 0; state.pitch = 0; } lastTap = n; });
     el.addEventListener('pointermove', e => {
       if (!ptrs.has(e.pointerId)) return; const [px, py] = ptrs.get(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]);
       if (ptrs.size === 1) {
@@ -5989,6 +5991,7 @@ function txt(x, y, s, cls = 'dl', anchor = 'start', fill) {
 }
 function bubble(x, y, s, col = K.blue, show = 1) {
   if (show <= 0) return '';
+  y = Math.max(y, 28);
   const w = s.length * 7 + 22;
   return `<g opacity="${show}"><rect x="${x - w / 2 + 2}" y="${y - 25}" width="${w}" height="22" rx="11" fill="#000" fill-opacity=".35"/>` +
     `<rect x="${x - w / 2}" y="${y - 27}" width="${w}" height="22" rx="11" fill="#22343A" stroke="${col}" stroke-width="1.4"/>` +
@@ -5996,16 +5999,25 @@ function bubble(x, y, s, col = K.blue, show = 1) {
     `<path d="M${x - 5},${y - 5.5} L${x},${y + 1} L${x + 5},${y - 5.5}" fill="#22343A" stroke="${col}" stroke-width="1.4"/>` +
     `<text x="${x + 5}" y="${y - 12}" text-anchor="middle" class="dl b" fill="${K.ink}">${esc(s)}</text></g>`;
 }
-function card(x, y, w, h, title, body, on, col = K.blue, num) {
+// How a card's text breaks into lines, and the height it needs. `small` is the tighter setting for crowded scenes,
+// where a one or two letter title (a grade, say) also moves beside the text instead of sitting above it.
+function cardText(w, title, body, num, small) {
+  const tag = !!(small && body && title && title.length <= 2 && num === undefined);
+  const indent = tag ? 34 : num !== undefined ? 46 : 16;
+  const room = w - indent - (small ? 8 : 12), lh = small ? 13 : 16, head = small ? 19 : 25, first = tag ? 16 : small ? 35 : 44;
+  const tl = title && !tag ? wrap(title, room / 7.6) : [], bl = body ? wrap(body, room / (small ? 5.6 : 6.6)) : [];
+  const off = Math.max(0, tl.length - 1) * 17;
+  return { tag, indent, tl, bl, off, lh, head, first, need: (bl.length ? first + off + (bl.length - 1) * lh : head + off) + (small ? 5 : 6) };
+}
+function card(x, y, w, h, title, body, on, col = K.blue, num, small = false) {
   let s = `<rect x="${x + 1.5}" y="${y + 2.5}" width="${w}" height="${h}" rx="8" fill="#000" fill-opacity="${on ? .35 : .15}"/>`;
   s += `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="url(#${on ? 'cardg' : 'cardo'})" stroke="${on ? col : 'rgba(201,211,204,.14)'}" stroke-width="${on ? 1.6 : 1}"/>`;
   if (on) s += `<rect x="${x}" y="${y + 10}" width="3.5" height="${Math.max(10, h - 20)}" rx="1.75" fill="${col}"/>`;
-  let tx = x + 16;
-  if (num !== undefined) { s += `<text x="${x + 16}" y="${y + 35}" class="dh" fill="${on ? col : K.muted}" font-size="30" opacity="${on ? 1 : .6}">${num}</text>`; tx = x + 46; }
-  const tl = title ? wrap(title, (w - (tx - x) - 12) / 7.6) : [];
-  tl.forEach((ln, i) => { s += `<text x="${tx}" y="${y + 25 + i * 17}" class="dl b" fill="${on ? K.ink : '#C3CEC9'}" font-size="14">${esc(ln)}</text>`; });
-  const off = Math.max(0, tl.length - 1) * 17;
-  if (body) wrap(body, (w - (tx - x) - 12) / 6.6).forEach((ln, i) => { s += `<text x="${tx}" y="${y + 44 + off + i * 16}" class="dl" fill="${on ? '#AFC0BB' : K.muted}">${esc(ln)}</text>`; });
+  const { tag, indent, tl, bl, off, lh, head, first } = cardText(w, title, body, num, small), tx = x + indent;
+  if (num !== undefined) s += `<text x="${x + 16}" y="${y + 35}" class="dh" fill="${on ? col : K.muted}" font-size="30" opacity="${on ? 1 : .6}">${num}</text>`;
+  if (tag) s += `<text x="${x + 14}" y="${y + h / 2 + 6}" class="dh" fill="${on ? col : K.muted}">${esc(title)}</text>`;
+  tl.forEach((ln, i) => { s += `<text x="${tx}" y="${y + head + i * 17}" class="dl b" fill="${on ? K.ink : '#C3CEC9'}" font-size="14">${esc(ln)}</text>`; });
+  bl.forEach((ln, i) => { s += `<text x="${tx}" y="${y + first + off + i * lh}" class="dl${small ? ' sm' : ''}" fill="${on ? '#AFC0BB' : K.muted}">${esc(ln)}</text>`; });
   return s;
 }
 function wrap(s, n) {
@@ -6613,30 +6625,63 @@ D.plan = (t0, S) => {
   if (S.scale) s += scale(16, 288);
   return s;
 };
+// Rows share the height equally unless some card's text would spill out of it. Then each row takes what its text
+// needs, and if that still does not fit the picture, the body text is set smaller.
+function cardRows(S, rows, cols, w, h, room) {
+  for (const small of [false, true]) {
+    const need = Array(rows).fill(0);
+    S.items.forEach((it, i) => { const r = Math.floor(i / cols); need[r] = Math.max(need[r], cardText(w, it[0], it[1], S.num ? i + 1 : undefined, small).need); });
+    if (need.every(v => v <= h)) return { small, hs: Array(rows).fill(h) };
+    const spare = room - need.reduce((a, v) => a + v, 0);
+    if (spare >= 0 || small) return { small, hs: need.map(v => v + Math.max(0, Math.min(h - v, spare / rows))) };
+  }
+}
 D.cards = (t, S) => {
   const n = S.items.length, cols = S.cols || (n > 3 ? 2 : 1), rows = Math.ceil(n / cols);
-  const top = S.title ? 34 : 12, gap = 8, w = (480 - 24 - gap * (cols - 1)) / cols, h = Math.min(130, (300 - top - 10 - gap * (rows - 1)) / rows);
+  const top = S.title ? 34 : 12, gap = 8, w = (480 - 24 - gap * (cols - 1)) / cols, room = 300 - top - 10 - gap * (rows - 1), h = Math.min(130, room / rows);
   const on = Math.floor(t / (S.cycle || 2.4)) % n;
+  const { small, hs } = cardRows(S, rows, cols, w, h, room), ys = [top];
+  for (const v of hs) ys.push(ys[ys.length - 1] + v + gap);
   let s = S.title ? txt(12, 24, S.title, 'dl b', 'start', K.ink) : '';
-  S.items.forEach((it, i) => { s += card(12 + (i % cols) * (w + gap), top + Math.floor(i / cols) * (h + gap), w, h, it[0], it[1], on === i, col(S.col || 'b'), S.num ? i + 1 : undefined); });
+  S.items.forEach((it, i) => { const r = Math.floor(i / cols); s += card(12 + (i % cols) * (w + gap), ys[r], w, hs[r], it[0], it[1], on === i, col(S.col || 'b'), S.num ? i + 1 : undefined, small); });
   return s;
 };
+// Boxes for a flow diagram. A long label wraps onto more lines so it cannot run into the box beside it,
+// and a box near the edge moves in far enough to stay on the picture.
+function flowBoxes(nodes) {
+  const all = Object.entries(nodes), out = {};
+  for (const [k, [x, y, l]] of all) {
+    let max = 472;
+    for (const [j, [x2, y2]] of all) if (j !== k && Math.abs(y2 - y) < 40) max = Math.min(max, Math.abs(x2 - x) - 18);
+    const lines = l.length * 7 + 20 > max ? wrap(l, Math.floor((max - 16) / 6.8)) : [l];
+    const w = Math.min(max, Math.max(80, Math.max(...lines.map(s => s.length)) * 7.4 + 20)), h = 34 + (lines.length - 1) * 15;
+    out[k] = { x: clamp(x, w / 2 + 4, W - w / 2 - 4), y, w, h, lines };
+  }
+  return out;
+}
 D.flow = (t, S) => {
   const cur = S.path ? S.path[Math.floor(t / (S.step || 1.4)) % S.path.length] : null;
+  const B = flowBoxes(S.nodes);
   let s = '';
   for (const [a, b, l] of S.edges) {
-    const [x1, y1] = S.nodes[a], [x2b, y2b, lb] = S.nodes[b];
-    const wB = Math.max(80, (lb || '').length * 7.4 + 20) / 2 + 3, hB = 20;
-    const dx = x2b - x1, dy = y2b - y1, f = Math.min(wB / Math.max(1e-6, Math.abs(dx)), hB / Math.max(1e-6, Math.abs(dy)), 1);
-    const x2 = x2b - dx * f, y2 = y2b - dy * f;
-    const lA = S.nodes[a][2] || '', wA = Math.max(80, lA.length * 7.4 + 20) / 2 + 2, fA = Math.min(wA / Math.max(1e-6, Math.abs(dx)), 19 / Math.max(1e-6, Math.abs(dy)), 1);
-    const x1s = x1 + dx * fA, y1s = y1 + dy * fA;
+    const p = B[a], q = B[b], dx = q.x - p.x, dy = q.y - p.y;
+    // An arrow that skips over a box in its own row goes round underneath, not through the text.
+    if (Math.abs(dy) < 1 && Object.values(B).some(n => Math.abs(n.y - p.y) < 1 && (n.x - p.x) * (n.x - q.x) < 0)) {
+      const under = Math.max(...Object.values(B).filter(n => Math.abs(n.y - p.y) < 40).map(n => n.y + n.h / 2)) + 16;
+      s += `<path d="M${p.x},${p.y + p.h / 2 + 2} V${under} H${q.x} V${q.y + q.h / 2 + 3}" fill="none" stroke="${K.muted}" stroke-width="1.5" marker-end="url(#arr)"/>`;
+      if (l) s += txt((p.x + q.x) / 2, under - 4, l, 'dl sm', 'middle');
+      continue;
+    }
+    const edge = (n, pad) => Math.min((n.w / 2 + pad) / Math.max(1e-6, Math.abs(dx)), (n.h / 2 + pad) / Math.max(1e-6, Math.abs(dy)), 1);
+    const f = edge(q, 3), fA = edge(p, 2);
+    const x2 = q.x - dx * f, y2 = q.y - dy * f, x1s = p.x + dx * fA, y1s = p.y + dy * fA;
     s += `<line x1="${x1s}" y1="${y1s}" x2="${x2}" y2="${y2}" stroke="${K.muted}" stroke-width="1.5" marker-end="url(#arr)"/>`;
-    if (l) s += txt((x1s + x2) / 2 + 6, (y1s + y2) / 2 - 4, l, 'dl sm', 'start');
+    if (l) s += Math.abs(dy) < 1 ? txt((x1s + x2) / 2, y1s - 6, l, 'dl sm', 'middle') : txt((x1s + x2) / 2 + 6, (y1s + y2) / 2 - 4, l, 'dl sm', 'start');
   }
-  for (const [k, [x, y, l, c]] of Object.entries(S.nodes)) {
-    const on = k === cur, w = Math.max(80, l.length * 7.4 + 20);
-    s += `<rect x="${x - w / 2 + 1.5}" y="${y - 15}" width="${w}" height="34" rx="17" fill="#000" fill-opacity=".3"/><rect x="${x - w / 2}" y="${y - 17}" width="${w}" height="34" rx="17" fill="url(#${on ? 'cardg' : 'cardo'})" stroke="${on ? col(c || 'b') : 'rgba(201,211,204,.25)'}" stroke-width="${on ? 2.2 : 1}"/>` + `<text x="${x}" y="${y + 5}" text-anchor="middle" class="dl b" fill="${on ? K.ink : '#B5C2BD'}">${esc(l)}</text>`;
+  for (const [k, [, , , c]] of Object.entries(S.nodes)) {
+    const { x, y, w, h, lines } = B[k], on = k === cur, top = y - h / 2, r = Math.min(17, h / 2);
+    s += `<rect x="${x - w / 2 + 1.5}" y="${top + 2}" width="${w}" height="${h}" rx="${r}" fill="#000" fill-opacity=".3"/><rect x="${x - w / 2}" y="${top}" width="${w}" height="${h}" rx="${r}" fill="url(#${on ? 'cardg' : 'cardo'})" stroke="${on ? col(c || 'b') : 'rgba(201,211,204,.25)'}" stroke-width="${on ? 2.2 : 1}"/>`;
+    lines.forEach((ln, i) => { s += `<text x="${x}" y="${y + 5 + (i - (lines.length - 1) / 2) * 15}" text-anchor="middle" class="dl b" fill="${on ? K.ink : '#B5C2BD'}">${esc(ln)}</text>`; });
   }
   if (S.note) s += txt(240, 292, S.note, 'dl sm', 'middle');
   return s;
@@ -6840,7 +6885,7 @@ D.bars = (t, S) => {
   // ---- router ----
   function route() {
     app.dataset.ok = '1';
-    stopAudio(); clearDiagrams(); stop3D();
+    stopAudio(); clearDiagrams(); stop3D(); notice('');
     document.body.classList.remove('figmax'); try { if (document.fullscreenElement) document.exitFullscreen().catch(() => { }); } catch (e) { }
     const h = location.hash.replace(/^#\/?/, '');
     const [a, b] = h.split('/');
@@ -6862,7 +6907,9 @@ D.bars = (t, S) => {
     go.onclick = close; cv.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
   })();
   function stop3D() { try { window.CQB3D && window.CQB3D.unmount(); } catch (e) { } }
-  function stopAudio() { try { audio.pause(); } catch (e) { } audio.onended = null; audio.ontimeupdate = null; audio.onerror = null; try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) { } if (timer) { clearInterval(timer); timer = null; } }
+  // Stopping or replacing narration also cancels whatever was waiting on it: the pause before the next scene,
+  // the result of play() and the device voice's "finished" event. `run` tells a late callback it is out of date.
+  function stopAudio() { run++; clearTimeout(advanceT); try { audio.pause(); } catch (e) { } audio.onended = null; audio.ontimeupdate = null; audio.onerror = null; try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) { } if (timer) { clearInterval(timer); timer = null; } }
 
   // ---- offline saving (website version) ----
   const AUD_CACHE = 'cqb-audio-v1';
@@ -6903,7 +6950,7 @@ D.bars = (t, S) => {
   if (DATA.web && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     window.addEventListener('load', () => { const had = !!navigator.serviceWorker.controller; let reloaded = false;
       navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !reloaded) { reloaded = true; location.reload(); } });
-      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { try { r.update(); } catch (e) { } }).catch(() => { });
+      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => { }); }); });
   }
 
@@ -7081,7 +7128,7 @@ D.bars = (t, S) => {
       const wk = narr === 'hi' && AUDIO['hi:welcome'] ? 'hi:welcome' : 'welcome';
       const c = clipFor(wk); if (!c) return;
       audio.src = c; audio.dataset.k = 'welcome'; audio.playbackRate = rate;
-      const pr = audio.play(); if (pr && pr.catch) pr.catch(() => { btn.textContent = 'Play the introduction'; notice('Sound is blocked here. Open the file in Chrome or Safari.'); });
+      const pr = audio.play(); if (pr && pr.catch) pr.catch(err => { if (err && err.name === 'AbortError') return; btn.textContent = 'Play the introduction'; notice('Sound is blocked here. Open the file in Chrome or Safari.'); });
       btn.textContent = 'Pause the introduction';
       audio.onended = () => btn.textContent = 'Play the introduction';
     };
@@ -7142,7 +7189,7 @@ D.bars = (t, S) => {
   }
 
   // ---- lesson player ----
-  let timer = null;
+  let timer = null, advanceT = 0, run = 0;
   function lessonView(id) {
     const lesson = ALL.find(l => l.id === id);
     if (!lesson) { location.hash = '#/'; return; }
@@ -7151,9 +7198,9 @@ D.bars = (t, S) => {
     try { explore = sessionStorage.getItem('cqb-explore') === '1'; } catch (e) { }
     prog.last = id; save();
     const nextAny = ALL[ALL.indexOf(lesson) + 1];
-    let narrSrc = null, tStart = 0, tDur = 1;
+    let narrSrc = null, tStart = 0, tDur = 1, heldF = 0;
     const clipDur = () => { if (audio.duration && isFinite(audio.duration)) return audio.duration; const s = lesson.scenes[si]; return (narr === 'hi' && audio.dataset.k && audio.dataset.k.startsWith('hi:') ? s.durH : s.dur) || null; };
-    const narrF = () => narrSrc === 'audio' ? (clipDur() ? Math.min(1, audio.currentTime / clipDur()) : null) : narrSrc === 'timer' ? Math.min(1, (performance.now() - tStart) / tDur) : null;
+    const narrF = () => narrSrc === 'audio' ? (clipDur() ? Math.min(1, audio.currentTime / clipDur()) : null) : narrSrc === 'timer' ? Math.min(1, (performance.now() - tStart) / tDur) : narrSrc === 'held' ? heldF : null;
     const beatsNow = () => { const s = lesson.scenes[si]; return (narrSrc === 'audio' && audio.dataset.k && audio.dataset.k.startsWith('hi:') && s.beatsH) ? s.beatsH : s.beats; };
     const callsNow = () => { const s = lesson.scenes[si]; return (narrSrc === 'audio' && audio.dataset.k && audio.dataset.k.startsWith('hi:') && s.calloutsH) ? s.calloutsH : s.callouts; };
     const startSync = (src, dur) => { narrSrc = src; if (src === 'timer') { tStart = performance.now(); tDur = dur; } attachFollow(); };
@@ -7269,7 +7316,6 @@ D.bars = (t, S) => {
       };
       fsb.onclick = () => setMax(!figEl.classList.contains('max'));
       document.onfullscreenchange = () => { if (!document.fullscreenElement && figEl.isConnected && figEl.classList.contains('max')) setMax(false); };
-      document.addEventListener('keydown', e => { if (e.key === 'Escape' && figEl.isConnected && figEl.classList.contains('max')) setMax(false); });
       const has = can3d && window.CQB3D.has3D(s), hasFilm = !!s.film;
       vt.hidden = !(has || hasFilm); vt.querySelector('[data-v="2d"]').textContent = s.d === 'plan' ? 'Plan' : s.d === 'cards' ? 'Cards' : 'Diagram';
       vt.querySelector('[data-v="film"]').hidden = !hasFilm; vt.querySelector('[data-v="3d"]').hidden = !has;
@@ -7310,6 +7356,8 @@ D.bars = (t, S) => {
       cap.querySelectorAll('span').forEach((sp, j) => sp.classList.toggle('now', j === k));
     }
     function play() {
+      clearTimeout(advanceT);
+      const mine = run;
       if (narr === 'off' || (narr === 'hi' && !AUDIO[`hi:${lesson.id}_${si}`] && lesson.scenes[si].nh)) {
         // Silent mode: captions only. Play runs the scene on a reading timer; otherwise move on with Next.
         setPlaying(true); notice('');
@@ -7334,7 +7382,7 @@ D.bars = (t, S) => {
         if (fellBack) return; fellBack = true; // the error event and play() both report the same failure
         const dur = text.split(' ').length / 2.6 / rate * 1000; let el = 0;
         startSync('timer', dur);
-        const spoken = speak(text, () => { if (timer) { clearInterval(timer); timer = null; } sceneEnded(); }, useHi ? 'hi' : 'en');
+        const spoken = speak(text, () => { if (mine !== run) return; if (timer) { clearInterval(timer); timer = null; } sceneEnded(); }, useHi ? 'hi' : 'en');
         // With no suitable voice, run the scene on a reading timer so the lesson still moves on.
         const tm = timer = setInterval(() => { el += 200; highlight(el / dur); if (!spoken && el >= dur) { clearInterval(timer); timer = null; sceneEnded(); } }, 200);
         const how = spoken ? 'Using your device voice instead.' : 'Showing the text instead.';
@@ -7351,6 +7399,7 @@ D.bars = (t, S) => {
         audio.onerror = () => { if (audio.dataset.k === key && audio.error && (audio.error.code === 3 || audio.error.code === 4)) { setPlaying(true); deviceVoice(); } };
         const pr = audio.play();
         if (pr && pr.then) pr.then(() => notice('')).catch(err => {
+          if (mine !== run) return;
           setPlaying(false);
           if (err && err.name === 'NotAllowedError') notice('Tap the play button to start the narration.');
           else if (err && err.name === 'AbortError') { /* playback was interrupted by a tap or scene change: not a failure */ }
@@ -7364,13 +7413,13 @@ D.bars = (t, S) => {
         timer = setInterval(() => { el += 200; highlight(el / dur); if (el >= dur) { clearInterval(timer); timer = null; sceneEnded(); } }, 200);
       }
     }
-    function pause() { stopAudio(); setPlaying(false); }
+    function pause() { if (narrSrc === 'timer') { heldF = narrF(); narrSrc = 'held'; } stopAudio(); setPlaying(false); }
     function sceneEnded() {
       setPlaying(false);
       if (explore) return;
       const chk = lesson.checks.find(c => c.after === si && !answered[lesson.checks.indexOf(c)]);
       if (chk) return ask(chk);
-      setTimeout(() => advance(), 900);
+      advanceT = setTimeout(advance, 900);
     }
     function advance() {
       if (si < lesson.scenes.length - 1) show(si + 1, true);
@@ -7402,6 +7451,7 @@ D.bars = (t, S) => {
       });
     }
     function finish() {
+      stopAudio(); setPlaying(false);
       prog.done[lesson.id] = true; save();
       const next = L[li + 1];
       const ov = $('.overlay', app); ov.hidden = false;
@@ -7427,26 +7477,38 @@ D.bars = (t, S) => {
     $('#lrestart').onclick = () => { const ov = $('.overlay', app); if (ov) ov.hidden = true; answered = {}; show(0, !explore); window.scrollTo(0, 0); };
     $('#next').onclick = () => { if (si < lesson.scenes.length - 1) show(si + 1, playing); else finish(); };
     $('#prev').onclick = () => { if (si > 0) show(si - 1, playing); };
-    // Swipe left or right on the picture or captions to change scene (not on the 3D view, where dragging turns the camera).
-    let sx = null, sy = 0;
-    app.addEventListener('touchstart', e => { const t = e.target; if (t.closest('.view3d,.controls,.anim,input,button')) { sx = null; return; } sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
-    app.addEventListener('touchend', e => { if (sx === null) return; const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; sx = null;
-      if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.6) (dx < 0 ? $('#next') : $('#prev')).click(); }, { passive: true });
     $('#rate').onclick = (e) => { rate = RATES[(RATES.indexOf(rate) + 1) % RATES.length]; e.currentTarget.textContent = `${rate}×`; audio.playbackRate = rate; };
     $('#cc').onclick = (e) => { captions = !captions; cap.hidden = !captions; e.currentTarget.setAttribute('aria-pressed', captions); };
     $('#narr').onclick = (e) => { const was = playing; nextNarr(); e.currentTarget.innerHTML = NARR_LABEL[narr]; stopAudio(); const s = lesson.scenes[si]; const t = (narr === 'hi' && s.nh) ? s.nh : s.n; sentences = t.match(/[^.!?।]+[.!?।]+/g) || [t]; cap.innerHTML = sentences.map((x, k) => `<span data-k="${k}">${esc(x.trim())} </span>`).join(''); if (was) play(); else setPlaying(false); };
     app.querySelectorAll('.dot').forEach(d => d.onclick = () => show(+d.dataset.i, playing));
     document.onkeydown = (e) => {
-      if (!$('.player', app) || !$('.overlay', app).hidden) return;
-      if (e.target.closest && e.target.closest('button,a') && e.key === ' ') return;
+      if (!$('.player', app) || !$('.overlay', app).hidden || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.target.closest && (e.target.closest('input') || (e.key === ' ' && e.target.closest('button,a,summary')))) return;
       if (e.key === ' ') { e.preventDefault(); playing ? pause() : play(); }
       if (e.key === 'ArrowRight') $('#next').click();
       if (e.key === 'ArrowLeft') $('#prev').click();
     };
     show(0, false);
     // Start straight away: arriving here was a tap, so the browser allows sound.
-    setTimeout(play, 150);
+    const player = $('.player', app);
+    setTimeout(() => { if (player.isConnected && !playing) play(); }, 150); // not if the reader has already moved on
   }
+
+  // Swipe left or right on the picture or captions to change scene. Attached once: adding it for every lesson made
+  // one swipe jump several scenes. Not on the 3D view (dragging turns the camera), over a dialog, or with two fingers.
+  let sx = null, sy = 0;
+  app.addEventListener('touchstart', e => {
+    sx = null;
+    if (e.touches.length !== 1 || !$('.player', app) || e.target.closest('.view3d,.controls,.anim,.overlay,input,button')) return;
+    sx = e.touches[0].clientX; sy = e.touches[0].clientY;
+  }, { passive: true });
+  app.addEventListener('touchend', e => {
+    if (sx === null || !$('.player', app)) return;
+    const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; sx = null;
+    if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.6) $(dx < 0 ? '#next' : '#prev', app).click();
+  }, { passive: true });
+  // Escape closes the expanded picture.
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') { const b = $('.fig.max .fsb', app); if (b) b.click(); } });
 
   // ---- phase test ----
   function testView(n) {

@@ -1,6 +1,6 @@
 // Offline support for the CQB course website. Core files are cached on install;
 // narration is cached when played or when the reader saves a language for offline use.
-const CORE = 'cqb-core-f8694deb14', AUD = 'cqb-audio-v1';
+const CORE = 'cqb-core-ccb2e86ae5', AUD = 'cqb-audio-v1';
 const CORE_FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-180.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CORE).then(c => c.addAll(CORE_FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
@@ -15,21 +15,40 @@ async function ranged(req, res) {
   const s = m[1] ? +m[1] : 0, en = m[2] ? Math.min(+m[2], buf.byteLength - 1) : buf.byteLength - 1;
   return new Response(buf.slice(s, en + 1), { status: 206, headers: { 'Content-Type': req.url.endsWith('.mp4') ? 'video/mp4' : 'audio/mpeg', 'Content-Range': `bytes ${s}-${en}/${buf.byteLength}`, 'Content-Length': String(en - s + 1), 'Accept-Ranges': 'bytes' } });
 }
-async function audio(req) {
-  const url = req.url.split('#')[0].split('?')[0], c = await caches.open(AUD);
+// Narration and films keep the same file name when they are rebuilt, so a saved copy is checked against the
+// server, once per worker run, and replaced for next time if it has changed. Offline, the saved copy stays.
+// The host re-dates every file on each publish, so sizes are compared (headers only) before anything is downloaded.
+const checked = new Set();
+const size = r => +r.headers.get('content-length');
+async function refresh(url, c, saved) {
+  if (checked.has(url)) return;
+  checked.add(url);
+  try {
+    const head = await fetch(url, { method: 'HEAD', cache: 'no-cache' });
+    if (head.status !== 200 || size(head) === saved) return;
+    const res = await fetch(url, { cache: 'no-cache' });
+    if (res.status === 200) await c.put(url, res);
+  } catch (e) { checked.delete(url); }
+}
+async function audio(e) {
+  const req = e.request, url = req.url.split('#')[0].split('?')[0], c = await caches.open(AUD);
   let res = await c.match(url);
-  if (!res) {
+  if (res) e.waitUntil(refresh(url, c, size(res)));
+  else {
     res = await fetch(url);
-    if (res.ok) await c.put(url, res.clone());
+    // A full store must not stop the file from playing.
+    if (res.ok) { try { await c.put(url, res.clone()); checked.add(url); } catch (err) { } }
   }
   return ranged(req, res);
 }
 self.addEventListener('fetch', e => {
   const req = e.request, u = new URL(req.url);
   if (req.method !== 'GET' || u.origin !== location.origin) return;
-  if (/\/a\/[eh]\//.test(u.pathname) || /\/f\/[^/]+\.mp4$/.test(u.pathname)) { e.respondWith(audio(req)); return; }
+  if (/\/a\/[eh]\//.test(u.pathname) || /\/f\/[^/]+\.mp4$/.test(u.pathname)) { e.respondWith(audio(e)); return; }
   if (req.mode === 'navigate') {
-    e.respondWith(fetch(req, { cache: 'no-cache' }).then(res => { const cp = res.clone(); caches.open(CORE).then(c => c.put('index.html', cp)); return res; })
+    // Only a good copy of the course page replaces the offline one: not an error or login page, or another file.
+    const page = /(\/|\/index\.html)$/.test(u.pathname);
+    e.respondWith(fetch(req, { cache: 'no-cache' }).then(res => { if (page && res.ok && !res.redirected) { const cp = res.clone(); caches.open(CORE).then(c => c.put('index.html', cp)); } return res; })
       .catch(() => caches.match('index.html')));
     return;
   }
