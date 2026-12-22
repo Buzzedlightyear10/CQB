@@ -469,7 +469,7 @@
     let pref = null; try { pref = localStorage.getItem('cqb-view2'); } catch (e) { }
     if (!pref && DATA.mobile) pref = '2d';
     // ---- cinematic film view: the rendered clip follows the same clock as the animation ----
-    let filmRaf = 0;
+    let filmRaf = 0, cards2d = false;
     function stopFilm() {
       cancelAnimationFrame(filmRaf); filmRaf = 0;
       const box = $('.film', app); if (!box) return; const v = box.querySelector('video');
@@ -520,9 +520,9 @@
       document.onfullscreenchange = () => { if (!document.fullscreenElement && figEl.isConnected && figEl.classList.contains('max')) setMax(false); };
       document.addEventListener('keydown', e => { if (e.key === 'Escape' && figEl.isConnected && figEl.classList.contains('max')) setMax(false); });
       const has = can3d && window.CQB3D.has3D(s), hasFilm = !!s.film;
-      vt.hidden = !(has || hasFilm);
+      vt.hidden = !(has || hasFilm); vt.querySelector('[data-v="2d"]').textContent = s.d === 'plan' ? 'Plan' : s.d === 'cards' ? 'Cards' : 'Diagram';
       vt.querySelector('[data-v="film"]').hidden = !hasFilm; vt.querySelector('[data-v="3d"]').hidden = !has;
-      let mode = forced || (hasFilm && pref !== '2d' && pref !== '3d' ? 'film' : (s.m3 && has ? '3d' : (pref || '2d')));
+      let mode = forced || (hasFilm && pref !== '2d' && pref !== '3d' ? 'film' : (s.m3 && has && !(cards2d && s.d !== 'plan') ? '3d' : (pref || '2d')));
       if (mode === 'film' && !hasFilm) mode = has ? '3d' : '2d';
       if (mode === '3d' && !has) mode = '2d';
       vt.querySelectorAll('.vtb').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === mode));
@@ -533,7 +533,7 @@
         try { window.CQB3D.mount(v3, s); } catch (e) { console.error(e); fig.style.display = ''; v3.hidden = true; }
       } else { fig.style.display = ''; v3.hidden = true; v3.innerHTML = ''; }
     }
-    app.querySelectorAll('.vtb').forEach(b => b.onclick = () => { pref = b.dataset.v; try { localStorage.setItem('cqb-view2', pref); } catch (e) { } setView(lesson.scenes[si], pref); });
+    app.querySelectorAll('.vtb').forEach(b => b.onclick = () => { if (lesson.scenes[si].d === 'plan') { pref = b.dataset.v; try { localStorage.setItem('cqb-view2', pref); } catch (e) { } } else cards2d = b.dataset.v === '2d'; setView(lesson.scenes[si], b.dataset.v); });
     function setPlaying(p) { playing = p; $('#play').classList.toggle('on', p); $('#play').setAttribute('aria-label', p ? 'Pause' : 'Play'); }
     function show(i, autoplay) {
       stopAudio();

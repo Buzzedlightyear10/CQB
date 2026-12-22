@@ -27,6 +27,16 @@ for p in phases:
             if (l['id'], i) in _m3.M3:
                 sc['m3'] = _m3.M3[(l['id'], i)]
                 if sc.get('s') is not None: sc['s']['sec'] = True
+# Card scenes staged in 3D (scenes3d_cards.py). The cards stay available behind the view switch.
+import scenes3d_cards as _s3c
+_s3 = dict(_s3c.SC)
+for p in phases:
+    for l in p.get('full') or []:
+        for i, sc in enumerate(l['scenes']):
+            if f"{l['id']}/{i}" in _s3:
+                assert sc['d'] == 'cards', (l['id'], i)
+                sc['m3'] = _s3.pop(f"{l['id']}/{i}")
+if _s3 and not os.environ.get('PHASES'): print('3D scenes without a lesson:', sorted(_s3))
 # Doctrine pass: proper room entries (pie, corners, the L) in every entry animation.
 import doctrine, fixes
 FIXED = []
@@ -205,7 +215,10 @@ if os.environ.get('INERT', '1') == '1' and not AFILES:
 else:
     html = html.replace('__AUDIO__', json.dumps(audio))
 html = html.replace('__THREE__', open('vendor/three.iife.min.js').read())
-html = html.replace('__THREE3D__', open('three3d.js').read())
+# Surface photos for the 3D view (Poly Haven, CC0), embedded so the view works offline.
+_tex = {k: 'data:image/jpeg;base64,' + _b64.b64encode(open(f'tex/{f}.jpg', 'rb').read()).decode() for k, f in dict(
+    wall='painted_plaster_wall', floor='concrete_floor_worn_001', ground='gravel_concrete_03', wood='wood_cabinet_worn_long').items()}
+html = html.replace('__THREE3D__', 'window.CQB_TEX = ' + json.dumps(_tex) + ';\n' + open('three3d.js').read())
 html = html.replace('__DIAGRAMS__', open('diagrams.js').read())
 html = html.replace('__APP__', open('app.js').read())
 out = sys.argv[1] if len(sys.argv) > 1 else 'preview.html'
