@@ -135,8 +135,9 @@ h1,h2,h3{font-family:var(--disp);font-weight:700;line-height:1.05;margin:0;lette
 .view3d canvas{display:block;width:100%;cursor:grab}
 .view3d canvas:active{cursor:grabbing}
 .cap3d{position:absolute;left:50%;transform:translateX(-50%);bottom:10px;background:rgba(14,24,27,.88);border:1px solid rgba(201,211,204,.18);color:var(--ink);font:600 13px/1.3 var(--body);padding:6px 14px;border-radius:999px;max-width:92%;text-align:center;pointer-events:none}
-.cap3d[hidden]{display:none}
-.ctl3d{position:absolute;left:10px;top:10px;z-index:4;display:flex;flex-direction:column;gap:6px;align-items:flex-start;line-height:1}
+.cap3d[hidden],.cap3d:empty{display:none}
+.stage3d{position:relative}
+.ctl3d{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;justify-content:center;line-height:1;padding:7px 8px;background:var(--panel2);border-top:1px solid var(--line)}
 .ctl3d .seg{display:flex;background:rgba(14,24,27,.88);border:1px solid var(--line);border-radius:999px;padding:3px;gap:2px;backdrop-filter:blur(4px)}
 .ctl3d button{border:0;background:transparent;color:var(--muted);font:600 12px var(--body);padding:7px 11px;border-radius:999px;cursor:pointer;min-height:32px}
 .ctl3d button[aria-pressed="true"]{background:var(--ink);color:#0C1A22}
@@ -5105,7 +5106,7 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFSoftShadowMap;
     renderer.outputColorSpace = T.SRGBColorSpace; renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
-    host.appendChild(renderer.domElement);
+    const stage = document.createElement('div'); stage.className = 'stage3d'; host.appendChild(stage); stage.appendChild(renderer.domElement);
     const sc = new T.Scene(); sc.background = new T.Color(0x101A1D); sc.fog = new T.Fog(0x101A1D, 26, 60);
     const cam = new T.PerspectiveCamera(38, 1, 0.1, 200);
     const root = new T.Group(); sc.add(root);
@@ -5197,14 +5198,14 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     }
     const markSprites = []; root.traverse(o => { if (o.userData && o.userData.t0 !== undefined) markSprites.push(o); });
     // caption overlay
-    const cap = document.createElement('div'); cap.className = 'cap3d'; host.appendChild(cap);
-    const hint = document.createElement('div'); hint.className = 'hint3d'; hint.textContent = 'Drag to rotate. Pinch or scroll to zoom. Double-tap to reset.'; host.appendChild(hint);
+    const cap = document.createElement('div'); cap.className = 'cap3d'; stage.appendChild(cap);
+    const hint = document.createElement('div'); hint.className = 'hint3d'; hint.textContent = 'Drag to rotate. Pinch or scroll to zoom. Double-tap to reset.'; stage.appendChild(hint);
     setTimeout(() => hint.classList.add('fade'), 3500);
     // ----- modes -----
     let pref = {}; try { pref = JSON.parse(localStorage.getItem('cqb-3d') || '{}'); } catch (e) { }
     const state = { light: night ? (pref.light === 'nvg' ? 'nvg' : 'torch') : (pref.light || 'day'), cam: 'orbit', who: Math.max(0, ops.findIndex(A => String(A.a.n) === '1')), yaw: 0, pitch: 0 };
     if (!ops.length && state.light !== 'day' && !night) state.light = 'day';
-    const nvgOverlay = document.createElement('div'); nvgOverlay.className = 'nvg3d'; nvgOverlay.hidden = true; host.appendChild(nvgOverlay);
+    const nvgOverlay = document.createElement('div'); nvgOverlay.className = 'nvg3d'; nvgOverlay.hidden = true; stage.appendChild(nvgOverlay);
     const ui = document.createElement('div'); ui.className = 'ctl3d';
     ui.innerHTML = `<div class="seg" data-g="light"><button data-v="day">Day</button><button data-v="torch">Torch</button><button data-v="nvg">NVG</button></div>` +
       (ops.length ? `<div class="seg" data-g="cam"><button data-v="orbit">Overview</button><button data-v="shoulder">Shoulder</button><button data-v="eye">Eye</button></div>` : '');
@@ -5366,7 +5367,7 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     cancelAnimationFrame(cur.raf()); cur.ro.disconnect();
     cur.sc.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach(m => { if (m.map) m.map.dispose(); m.dispose(); }); } });
     cur.renderer.dispose(); cur.renderer.forceContextLoss && cur.renderer.forceContextLoss();
-    cur.renderer.domElement.remove(); cur.cap.remove(); cur.hint.remove(); cur.host.querySelectorAll('.ctl3d,.nvg3d').forEach(n => n.remove()); cur = null; MAT = null;
+    cur.renderer.domElement.remove(); cur.cap.remove(); cur.hint.remove(); cur.host.querySelectorAll('.ctl3d,.nvg3d,.stage3d').forEach(n => n.remove()); cur = null; MAT = null;
   }
   function has3D(scene) { return !!(scene && (scene.m3 || scene.s3 || (scene.d === 'plan' && scene.s && !scene.s.sec && !scene.s.no3d))); }
   window.CQB3D = { supported, mount, unmount, has3D };
