@@ -1,9 +1,9 @@
 // Offline support for the CQB course website. Core files are cached on install;
 // narration is cached when played or when the reader saves a language for offline use.
-const CORE = 'cqb-core-6e58d2e750', AUD = 'cqb-audio-v1';
+const CORE = 'cqb-core-c87226e2c8', AUD = 'cqb-audio-v1';
 const CORE_FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-180.png'];
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CORE).then(c => c.addAll(CORE_FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CORE).then(c => c.addAll(CORE_FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('cqb-core-') && k !== CORE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
@@ -29,7 +29,7 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET' || u.origin !== location.origin) return;
   if (/\/a\/[eh]\//.test(u.pathname)) { e.respondWith(audio(req)); return; }
   if (req.mode === 'navigate') {
-    e.respondWith(fetch(req).then(res => { const cp = res.clone(); caches.open(CORE).then(c => c.put('index.html', cp)); return res; })
+    e.respondWith(fetch(req, { cache: 'no-cache' }).then(res => { const cp = res.clone(); caches.open(CORE).then(c => c.put('index.html', cp)); return res; })
       .catch(() => caches.match('index.html')));
     return;
   }
