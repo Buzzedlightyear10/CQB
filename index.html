@@ -33,11 +33,14 @@
   --disp:"Saira C","Arial Narrow",sans-serif; --body:"Plex",system-ui,sans-serif;
 }
 *{box-sizing:border-box}
-html{background:var(--ground);color:var(--ink);font:16px/1.55 var(--body);-webkit-text-size-adjust:100%}
+html{color-scheme:dark;background:var(--ground);color:var(--ink);font:16px/1.55 var(--body);-webkit-text-size-adjust:100%}
 body{margin:0;min-height:100vh}
 a{color:inherit}
 :focus-visible{outline:2px solid var(--yellow);outline-offset:2px}
-.ptitle:focus,h1:focus{outline:0} /* titles take focus when a page opens; they are not controls */
+:is(h1,h2,.sub,.result):focus{outline:0} /* these take focus when a page opens or from the skip link; they are not controls */
+.sr{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.skip{position:fixed;left:12px;top:calc(12px + env(safe-area-inset-top));z-index:40;transform:translateY(-200%);padding:12px 18px;border-radius:8px;background:var(--yellow);color:#1A1606;font-weight:600;text-decoration:none}
+.skip:focus{transform:none}
 h1,h2,h3{font-family:var(--disp);font-weight:700;line-height:1.05;margin:0;letter-spacing:.005em}
 #app{max-width:1080px;margin:0 auto;padding:0 18px 60px}
 
@@ -279,7 +282,7 @@ html{overflow-x:clip}
 .back{text-decoration:none;font-weight:600;color:var(--muted);padding:8px 10px 8px 0}
 .back::before{content:"‹ ";font-size:18px}
 .back:hover{color:var(--ink)}
-.ptitle{font:700 20px var(--disp);flex:1;min-width:200px}
+.ptitle{font:700 20px var(--disp);letter-spacing:normal;flex:1;min-width:200px}
 .dots{display:flex;gap:6px}
 /* A thin bar to look at, a taller button to press. */
 .dot{width:26px;height:28px;border:0;background:none;cursor:pointer;padding:0}
@@ -357,7 +360,7 @@ body.figmax .controls{z-index:46}
 .ctl.play .i-pause{display:none}.ctl.play.on .i-pause{display:block}.ctl.play.on .i-play{display:none}
 .ctl[aria-pressed="false"]{color:var(--muted);text-decoration:line-through}
 
-.overlay{position:fixed;inset:0;background:rgba(10,18,20,.78);display:grid;place-items:center;padding:16px;z-index:10;overflow:auto}
+.overlay{position:fixed;inset:0;background:rgba(10,18,20,.78);display:grid;place-items:center;padding:16px;z-index:10;overflow:auto;overscroll-behavior:contain}
 .overlay[hidden]{display:none}
 .dialog{background:var(--panel);border:1px solid var(--line);border-top:4px solid var(--yellow);border-radius:10px;max-width:620px;width:100%;padding:22px}
 .dialog.end{border-top-color:var(--green)}
@@ -396,6 +399,11 @@ body.figmax .controls{z-index:46}
 
 #snd{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom));z-index:20;background:var(--yellow);color:#1A1A10;font-weight:600;font-size:14px;padding:10px 14px;border-radius:6px;width:max-content;max-width:calc(100% - 24px);text-align:center}
 #snd[hidden]{display:none}
+@media(max-width:759px){
+  #snd.dock{left:0;right:0;transform:none;width:auto;max-width:none;border-radius:0;bottom:calc(73px + env(safe-area-inset-bottom))}
+  html.m #snd.dock{bottom:calc(77px + env(safe-area-inset-bottom))}
+  .noticed .player{padding-bottom:150px}
+}
 .annexv{max-width:860px;margin:0 auto;padding-bottom:40px}
 .annexv .sub{color:var(--muted);margin:16px 0}
 .refg{margin-top:28px}
@@ -406,8 +414,8 @@ body.figmax .controls{z-index:46}
 .reft td{color:var(--muted)}
 .reft td.q{width:14%;color:var(--yellow);font-weight:600;white-space:nowrap}
 @media(max-width:600px){.reft th,.reft td{display:block;width:auto;padding:4px 0}.reft tr{display:block;padding:10px 0;border-top:1px solid var(--line)}.reft th,.reft td{border:0}}
-@media print{.controls,.back,.btn{display:none}html,body{background:#fff;color:#000}.reft td,.annexv .sub{color:#333}}
-@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+@media print{.controls,.back,.btn,.skip{display:none}html,body{color-scheme:light;background:#fff;color:#000}.reft td,.annexv .sub{color:#333}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important}}
 
 .kit{max-width:860px;margin:0 auto;padding:18px 16px 60px}
 .kit h1{font:700 34px var(--disp);margin:6px 0 4px;letter-spacing:.01em}
@@ -484,9 +492,18 @@ details.vids .vwhy{font-size:13px;color:var(--muted)}
 .gres .gcode{margin:0;color:var(--muted)}.gres .gcode b{font:700 22px var(--disp);color:var(--ink);letter-spacing:.04em}
 .gres h2{margin:4px 0 6px}.gres h3{margin:14px 0 4px;font-size:15px}.gres ul{margin:0;padding-left:20px}.gres li{margin:3px 0}
 .glim{color:var(--muted)}
+/* Hover feedback, only where there is a real pointer: on touch screens it would stick after a tap. */
+@media(hover:hover){
+  .ctl:hover:not(:disabled),.chip:hover,.lb:hover,.fsb:hover,.ab:hover{border-color:var(--wall)}
+  .vtb:hover:not([aria-pressed="true"]),.ctl3d button:hover:not([aria-pressed="true"]),.seg2 .ab:hover:not([aria-pressed="true"]){color:var(--ink)}
+  .ctl.play:hover,#cover .go:hover{filter:brightness(1.08)}
+  .dot:hover:not(.cur)::before{background:var(--wall)}
+}
 </style>
 </head>
 <body>
+<a class="skip" href="#app">Skip to content</a>
+<div class="sr" id="say" role="status"></div>
 <main id="app"><div id="boot" style="max-width:640px;margin:40px auto;padding:20px;font:16px/1.5 sans-serif;color:#E8EEE9">
 <h1 style="font-size:24px;margin:0 0 10px">CQB Training Package</h1>
 <p>Loading the course. This can take up to half a minute on a phone.</p>
@@ -7045,8 +7062,17 @@ D.bars = (t, S) => {
   }
   function notice(msg) {
     let n = document.getElementById('snd'); if (!n) { n = document.createElement('div'); n.id = 'snd'; n.setAttribute('role', 'status'); document.body.appendChild(n); }
+    // In a lesson on a phone the message docks above the controls, and the page leaves room for it.
+    const dock = !!msg && !!$('.player', app); n.classList.toggle('dock', dock); document.body.classList.toggle('noticed', dock);
     n.textContent = msg; n.hidden = !msg;
   }
+  // Tell screen readers something that is only shown, without moving focus.
+  const say = msg => { const s = document.getElementById('say'); if (s) s.textContent = msg; };
+  // Focus a title or heading so reading carries on from there.
+  const land = (el, scroll) => { el.tabIndex = -1; el.focus({ preventScroll: !scroll }); };
+  // Skip link: past the page's header to what the page is for. A plain "#main" link would be taken for a route.
+  const skip = document.querySelector('.skip');
+  if (skip) skip.onclick = e => { e.preventDefault(); const el = ['.sh', '.ix > h2', '.testv h2', '.result', '.annexv .sub', '.kit .sub'].map(s => $(s, app)).find(Boolean); if (el) land(el, true); };
 
   // ---- router ----
   const SITE = document.title;
@@ -7057,14 +7083,14 @@ D.bars = (t, S) => {
     const h = $('.ptitle, .kit h1', app);
     document.title = h ? `${h.textContent.trim()} · CQB Training` : SITE;
     const to = h || $('.hh h1', app);
-    if (routed && to && !app.contains(document.activeElement)) { to.tabIndex = -1; to.focus({ preventScroll: true }); }
+    if (routed && to && !app.contains(document.activeElement)) land(to);
     routed = true;
   }
   function openView() {
     if (app.dataset.view === 'home') homeY = window.scrollY;
     app.dataset.view = ''; document.body.classList.remove('home');
     app.dataset.ok = '1';
-    stopAudio(); clearDiagrams(); stop3D(); notice('');
+    stopAudio(); clearDiagrams(); stop3D(); notice(''); say(''); if (skip) skip.inert = false;
     document.body.classList.remove('figmax'); try { if (document.fullscreenElement) document.exitFullscreen().catch(() => { }); } catch (e) { }
     const h = location.hash.replace(/^#\/?/, '');
     const [a, b] = h.split('/');
@@ -7118,11 +7144,13 @@ D.bars = (t, S) => {
       try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch (e) { }
       const urls = b.dataset.save === 'f' ? filmURLs() : audioURLs(b.dataset.save), c = await caches.open(AUD_CACHE); let done = 0, failed = 0;
       const todo = []; for (const u of urls) { if (await c.match(u)) done++; else todo.push(u); }
-      const step = () => { bar.style.width = (done / urls.length * 100) + '%'; txt.textContent = `Saving: ${done} of ${urls.length}`; };
+      let quarter = -1; // spoken at each quarter, not for every file
+      const step = () => { bar.style.width = (done / urls.length * 100) + '%'; txt.textContent = `Saving: ${done} of ${urls.length}`; const q = Math.floor(4 * done / urls.length); if (q > quarter && q < 4) say(txt.textContent); quarter = Math.max(q, quarter); };
       step();
       const worker = async () => { while (todo.length) { const u = todo.shift(); try { const r = await fetch(u, { cache: 'no-store' }); if (r.ok) { await c.put(u, r); done++; } else failed++; } catch (e) { failed++; } step(); } };
       await Promise.all([worker(), worker(), worker(), worker()]);
       if (failed) txt.textContent = `${failed} files could not be saved. Check the connection and tap again.`; else await show();
+      say(txt.textContent);
       app.querySelectorAll('[data-save]').forEach(x => x.disabled = false);
     });
   }
@@ -7169,7 +7197,11 @@ D.bars = (t, S) => {
         <div class="row"><button class="btn small" id="greset">Start again</button></div>
       </div>`;
       app.querySelectorAll('.chip').forEach(b => b.onclick = () => { st[b.dataset.g] = b.dataset.v; try { localStorage.setItem('cqb-grade-v1', JSON.stringify(st)); } catch (e) { } update(); });
-      $('#greset').onclick = () => { st = {}; try { localStorage.removeItem('cqb-grade-v1'); } catch (e) { } update(); };
+      $('#greset').onclick = e => {
+        const b = e.currentTarget, rest = () => { clearTimeout(b.armT); delete b.dataset.arm; b.textContent = 'Start again'; };
+        if (b.dataset.arm) { rest(); st = {}; try { localStorage.removeItem('cqb-grade-v1'); } catch (er) { } update(); }
+        else { b.dataset.arm = '1'; b.textContent = 'Tap again to clear'; b.armT = setTimeout(rest, 3000); }
+      };
     }
     render();
   }
@@ -7319,6 +7351,7 @@ D.bars = (t, S) => {
     const strip = () => getComputedStyle(rail).flexDirection === 'row';
     // keep the chosen phase in sight in the list without moving the page
     const reveal = () => { const b = $('.ph[aria-selected="true"]', rail); if (!b) return; const r = rail.getBoundingClientRect(), c = b.getBoundingClientRect(); if (strip()) rail.scrollLeft += c.left - r.left - (r.width - c.width) / 2; else if (c.top < r.top || c.bottom > r.bottom) rail.scrollTop += c.top - r.top - (r.height - c.height) / 2; };
+    let sayT = 0;
     function draw(animate) {
       const words = terms(), find = searching();
       const found = find ? GROUPS.filter(g => g.full).map(g => ({ g, rows: g.full.filter(passes).map(l => { const m = match(l, g, words); return m && { l, hit: m.hit }; }).filter(Boolean) })) : [];
@@ -7329,6 +7362,8 @@ D.bars = (t, S) => {
           <span class="ring"><b>${g.n}</b></span><span class="ph-name">${esc(g.name)}</span><span class="ph-sub">${sub}</span></button>`;
       }).join('');
       panel.innerHTML = find ? searchPanel(found, words) : phasePanel(current());
+      // Announce the number of results once typing pauses, not the whole list on every key.
+      clearTimeout(sayT); if (find) { const n = found.reduce((a, f) => a + f.rows.length, 0); sayT = setTimeout(() => { if (sec.isConnected) say(n ? `${n} ${n === 1 ? 'lesson' : 'lessons'} found` : 'No lessons found'); }, 600); } else say('');
       panel.classList.remove('enter'); if (animate && !reduce) { void panel.offsetWidth; panel.classList.add('enter'); }
       sec.querySelectorAll('.ix-chips button').forEach(b => b.setAttribute('aria-pressed', b.dataset.f === ix.f));
       $('.ix-select', sec).value = ix.f;
@@ -7412,7 +7447,7 @@ D.bars = (t, S) => {
       </div>
       <div class="ix-body">
         <div class="ix-rail" role="tablist" aria-label="Phases" aria-orientation="vertical"></div>
-        <div class="ix-panel" role="tabpanel" aria-live="polite"></div>
+        <div class="ix-panel" role="tabpanel"></div>
       </div>
     </section>
 
@@ -7505,14 +7540,14 @@ D.bars = (t, S) => {
   function annexView(id) {
     if (id === 'E') {
       const C = DATA.cases || [];
-      app.innerHTML = `<div class="annexv"><div class="ptop"><a class="back" href="#/">Course</a><div class="ptitle">Annex E: Case studies</div></div>
+      app.innerHTML = `<div class="annexv"><div class="ptop"><a class="back" href="#/">Course</a><h1 class="ptitle">Annex E: Case studies</h1></div>
         ${emblem('memento', 'pg-em')}
         <p class="sub">Six operations from the 21st century, each told as a short narrated briefing: the situation, what happened and the lessons for your training.</p>
         <ol class="lessons">${C.map(l => `<li class="${prog.done[l.id] ? 'done' : ''}"><a href="#/lesson/${l.id}"><span class="lid">${l.id}</span><span class="lt">${esc(l.title)}</span><span class="st">${prog.done[l.id] ? 'Done' : l.when}</span></a></li>`).join('')}</ol></div>`;
       return;
     }
     const R = DATA.refs && DATA.refs[id]; if (!R) { location.hash = '#/'; return; }
-    app.innerHTML = `<div class="annexv"><div class="ptop"><a class="back" href="#/">Course</a><div class="ptitle">Annex ${id}: ${esc(R.title)}</div><button class="btn small" onclick="window.print()">Print</button></div>
+    app.innerHTML = `<div class="annexv"><div class="ptop"><a class="back" href="#/">Course</a><h1 class="ptitle">Annex ${id}: ${esc(R.title)}</h1><button class="btn small" onclick="window.print()">Print</button></div>
       ${emblem(ANNEX_EMBLEM[id], 'pg-em')}
       <p class="sub">${esc(R.intro)}</p>
       ${R.groups.map(g => `<section class="refg"><h2>${esc(g.h)}</h2>${g.note ? `<p class="sub">${esc(g.note)}</p>` : ''}<table class="reft"><tbody>${g.items.map(it => `<tr><th scope="row">${esc(it[0])}</th><td>${esc(it[1])}</td>${it[2] !== undefined ? `<td class="q">Priority ${esc(it[2])}</td>` : ''}</tr>`).join('')}</tbody></table></section>`).join('')}
@@ -7544,7 +7579,7 @@ D.bars = (t, S) => {
     <div class="player">
       <div class="ptop">
         <a class="back" href="${lesson.phase === 'E' ? '#/annex/E' : '#/'}">${lesson.phase === 'E' ? 'Case studies' : 'Course'}</a>
-        <div class="ptitle"><span class="lid">${lesson.num || lesson.id}</span> ${esc(lesson.title)}</div>
+        <h1 class="ptitle"><span class="lid">${lesson.num || lesson.id}</span> ${esc(lesson.title)}</h1>
         <div class="dots" role="group" aria-label="Scenes">${lesson.scenes.map((s, i) => `<button class="dot" data-i="${i}" aria-label="Scene ${i + 1}: ${esc(s.h)}"></button>`).join('')}</div>
         <div class="lacts" role="group" aria-label="Lesson options">
           <button class="lb" id="lexplore" aria-pressed="${explore}">Explore freely</button>
@@ -7763,7 +7798,7 @@ D.bars = (t, S) => {
       else finish();
     }
     // Dialogs: everything behind is inert while one is open, so focus stays inside. Escape closes it (see onkeydown).
-    const behind = on => [...$('.player', app).children].forEach(x => { if (!x.classList.contains('overlay')) x.inert = on; });
+    const behind = on => { [...$('.player', app).children].forEach(x => { if (!x.classList.contains('overlay')) x.inert = on; }); if (skip) skip.inert = on; };
     function openDialog(html) {
       const max = $('.fig.max .fsb', app); if (max) max.click(); // the expanded picture would cover the dialog
       const ov = $('.overlay', app); ov.innerHTML = html; ov.hidden = false; behind(true);
@@ -7866,7 +7901,7 @@ D.bars = (t, S) => {
     function q() {
       const x = Q[qi];
       app.innerHTML = `<div class="testv">
-        <div class="ptop"><a class="back" href="#/">Course</a><div class="ptitle">Phase ${n} gate test</div><div class="tcount">${qi + 1} / ${Q.length}</div></div>
+        <div class="ptop"><a class="back" href="#/">Course</a><h1 class="ptitle">Phase ${n} gate test</h1><div class="tcount">${qi + 1} / ${Q.length}</div></div>
         <div class="pbar t"><span style="width:${100 * qi / Q.length}%"></span></div>
         ${emblem(EMBLEM[n], 'tv-em')}
         <h2>${esc(x.q)}</h2>
@@ -7883,7 +7918,7 @@ D.bars = (t, S) => {
       const pass = score >= PASS;
       prog.tests = prog.tests || {}; prog.tests[n] = { best: Math.max(score, (prog.tests[n] && prog.tests[n].best) || 0), last: score }; save();
       app.innerHTML = `<div class="testv">
-        <div class="ptop"><a class="back" href="#/">Course</a><div class="ptitle">Phase ${n} gate test</div></div>
+        <div class="ptop"><a class="back" href="#/">Course</a><h1 class="ptitle">Phase ${n} gate test</h1></div>
         <div class="result ${pass ? 'pass' : 'fail'}">${emblem(pass ? EMBLEM[n] : 'memento', 'res-em')}<div class="big">${score}<span>/${Q.length}</span></div>
         <p>${pass ? `Gate passed. Complete the practical checks for phase ${n} before moving on.` : `Gate not passed. You need ${PASS}. Review the lessons below, then try again.`}</p></div>
         ${wrong.length ? `<h3>Review</h3><ul class="review">${wrong.map(i => `<li><p>${esc(Q[i].q)}</p><p class="right">${esc(Q[i].o[Q[i].a])}</p></li>`).join('')}</ul>` : ''}
