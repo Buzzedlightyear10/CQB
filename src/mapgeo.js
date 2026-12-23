@@ -10,7 +10,9 @@
   // A floor without measurements of its own takes the size of one that has them, when their outlines are about the same.
   function shareScale(map) {
     const good = map.floors.find(f => (f.scaleFrom === 'read' || f.scaleFrom === 'user') && f.walls.length > 2); if (!good) return; const g = boxOf(metres(good)), gl = Math.max(g.x1 - g.x0, g.z1 - g.z0);
-    for (const f of map.floors) if (f !== good && f.walls.length > 2 && f.scaleFrom !== 'read' && f.scaleFrom !== 'user') { const b = boxOf(metres(f)), k = Math.max(b.x1 - b.x0, b.z1 - b.z0) / gl; if (k > 0.72 && k < 1.38) { f.ppm *= k; f.scaleFrom = 'floor'; } }
+    // plans cut from one sheet are drawn to one scale
+    for (const f of map.floors) if (f !== good && f.sheet && good.sheet && f.sheet.id === good.sheet.id && f.scaleFrom !== 'read' && f.scaleFrom !== 'user') { f.ppm = good.ppm * f.sheet.k / good.sheet.k; f.scaleFrom = 'floor'; }
+    for (const f of map.floors) if (f !== good && f.scaleFrom !== 'floor' && f.walls.length > 2 && f.scaleFrom !== 'read' && f.scaleFrom !== 'user') { const b = boxOf(metres(f)), k = Math.max(b.x1 - b.x0, b.z1 - b.z0) / gl; if (k > 0.72 && k < 1.38) { f.ppm *= k; f.scaleFrom = 'floor'; } }
   }
 
   // Where an upper floor sits over the one below: try the corners and the middle, keep the place where most walls stand on walls.

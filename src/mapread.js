@@ -443,7 +443,7 @@
       return o;
     }
     function room(w, ax) { const c = [(w.x0 + w.x1) / 2, (w.y0 + w.y1) / 2], [i, j] = ax ? [1, 0] : [0, 1]; let lo = -1e9, hi = 1e9; for (const q of ax ? lev : up) { const [a, b] = spans(q, ax); if (c[j] < a - 3 || c[j] > b + 3) continue; const x = at(q, c[j], ax); if (x < c[i]) lo = Math.max(lo, x); else hi = Math.min(hi, x); } return lo > -1e8 && hi < 1e8 ? hi - lo : 0; }
-    const doors = walls.flatMap(w => w.ops || []), wd = k => { const v = doors.filter(o => o.k === k && !o.pair).map(o => o.e - o.s).sort((a, b) => a - b); return v.length ? v[v.length >> 1] : 0; }, door = wd('d') || wd('g');
+    const doors = walls.flatMap(w => w.ops || []), wd = k => { const v = doors.filter(o => o.k === k && !o.pair && o.e - o.s > span * 0.022).map(o => o.e - o.s).sort((a, b) => a - b); return v.length ? v[v.length >> 1] : 0; }, door = wd('d') || wd('g');
     const votes = M.map(({ w, q }) => { const V = q.m || q.n, o = []; // [pixels per unit, weight, which length]
       if (V.length === 2) { const a = room(w, 0), b = room(w, 1); for (const [p, r, k] of [[0, 1, 0.9], [1, 0, 0.86]]) if (a && b) for (const t of [th, 0]) { const x = (a - t) / V[p], y = (b - t) / V[r]; if (Math.abs(Math.log(x / y)) < 0.09) o.push([Math.sqrt(x * y), k * 1.25 * (t ? 1 : 0.95)]); else { o.push([x, k * 0.4], [y, k * 0.4]); } } }
       else { for (const [L, k] of lengths(w, w.vert ? 1 : 0)) o.push([L / V[0], k]); if (!w.vert) for (const [L, k] of lengths(w, 1)) o.push([L / V[0], k * 0.8]); for (const ax of [0, 1]) { const r = room(w, ax); if (r) o.push([(r - th) / V[0], 0.35]); } }
@@ -454,7 +454,7 @@
       const f = v => v.free ? 1 / UNIT[u] : 1, nice = !free ? 1 : votes.filter(v => v.free).every(v => v.n.every(n => u === 'mm' ? n >= 300 : u === 'cm' ? n >= 30 && n < 3000 : n < 100)) ? 1.05 : 0.6;
       for (const v of votes) for (const [r] of v.o) { const s = r * f(v), L = likely(s); if (!L) continue; let sc = 0, n = 0; for (const q of votes) { let m = 0; for (const [x, k] of q.o) m = Math.max(m, k * (1 - Math.abs(Math.log(x * f(q) / s)) / 0.035)); if (m > 0.3) { sc += m; n++; } } const g = sc * L * nice; if (!best || g > best.g) best = { g, sc, n, s, f }; }
     }
-    if (best && best.g >= (best.n > 1 ? 1 : votes.some(v => !v.free && v.o.some(([x]) => Math.abs(Math.log(x / best.s)) < 0.02)) ? 0.62 : 0.74)) { let a = 0, b = 0; for (const q of votes) { let m = 0, l = 0; for (const [x, k] of q.o) { const e = Math.log(x * best.f(q) / best.s), v = k * (1 - Math.abs(e) / 0.035); if (v > m) { m = v; l = e; } } if (m > 0.3) { a += l * m; b += m; } } return { ppm: best.s * Math.exp(b ? a / b : 0), from: 'read', reads: best.n }; }
+    if (best && (best.n > 1 && best.sc >= 1.5 || best.g >= (best.n > 1 ? 1 : votes.some(v => !v.free && v.o.some(([x]) => Math.abs(Math.log(x / best.s)) < 0.02)) ? 0.62 : 0.74))) { let a = 0, b = 0; for (const q of votes) { let m = 0, l = 0; for (const [x, k] of q.o) { const e = Math.log(x * best.f(q) / best.s), v = k * (1 - Math.abs(e) / 0.035); if (v > m) { m = v; l = e; } } if (m > 0.3) { a += l * m; b += m; } } return { ppm: best.s * Math.exp(b ? a / b : 0), from: 'read', reads: best.n }; }
     if (ratio.length && pagePxPerM) return { ppm: pagePxPerM / ratio[0], from: 'read', reads: 1 };
     if (door) return { ppm: door / 0.9, from: 'doors', reads: 0 };
     return { ppm: Math.max(1, span / 10), from: 'guess', reads: 0 };
@@ -516,9 +516,9 @@
 
   // In a sketch the furniture is drawn with the same line as the walls: small boxes without a door are pieces, not rooms.
   function furnish(o) {
-    if (o.style !== 'line') return { walls: o.walls, items: furniture(o) };
-    // openings far too narrow to walk through came from where a piece touches the wall
-    const { ppm } = o, walls = o.walls.map(w => ({ ...w, ops: (w.ops || []).filter(q => q.k !== 'd' || q.e - q.s > ppm * 0.45) })), X = walls.flatMap(w => [w.a[0], w.b[0]]), Y = walls.flatMap(w => [w.a[1], w.b[1]]), B = [Math.min(...X), Math.max(...X), Math.min(...Y), Math.max(...Y)], r = ppm * 0.22, rim = w => [[0, 0], [0, 1], [1, 2], [1, 3]].some(([i, k]) => Math.abs(w.a[i] - B[k]) < 3 + ppm * 0.05 && Math.abs(w.b[i] - B[k]) < 3 + ppm * 0.05);
+    // openings far too narrow to walk or look through are flaws in the drawing, or where a piece touches the wall
+    const { ppm } = o, walls = o.walls.map(w => ({ ...w, ops: (w.ops || []).filter(q => q.e - q.s > ppm * (q.k === 'w' ? 0.3 : q.k === 'd' || o.style !== 'line' ? 0.45 : 0)) })); if (o.style !== 'line') return { walls, items: furniture({ ...o, walls }) };
+    const X = walls.flatMap(w => [w.a[0], w.b[0]]), Y = walls.flatMap(w => [w.a[1], w.b[1]]), B = [Math.min(...X), Math.max(...X), Math.min(...Y), Math.max(...Y)], r = ppm * 0.22, rim = w => [[0, 0], [0, 1], [1, 2], [1, 3]].some(([i, k]) => Math.abs(w.a[i] - B[k]) < 3 + ppm * 0.05 && Math.abs(w.b[i] - B[k]) < 3 + ppm * 0.05);
     const loose = walls.filter(w => !(w.ops || []).some(o => o.k === 'd' && o.e - o.s > ppm * 0.55) && segLen(w) < ppm * 2.7 && !rim(w)), items = furniture({ ...o, walls: walls.filter(w => !loose.includes(w)) });
     const on = (w, q) => { const lv = Math.abs(w.b[1] - w.a[1]) < Math.abs(w.b[0] - w.a[0]), [i, j] = lv ? [0, 1] : [1, 0], [p0, p1, s0, s1] = lv ? [q.x, q.x + q.w, q.y, q.y + q.h] : [q.y, q.y + q.h, q.x, q.x + q.w], v = (w.a[j] + w.b[j]) / 2, lo = Math.min(w.a[i], w.b[i]), hi = Math.max(w.a[i], w.b[i]); if (v < s0 - r || v > s1 + r) return false; { const solid = segLen(w) - (w.ops || []).reduce((n, o) => n + o.e - o.s, 0), inn = Math.min(hi, p1 + r) - Math.max(lo, p0 - r); return inn > 0 && inn > solid * 0.55; } };
     return { walls: walls.filter(w => !loose.includes(w) || !items.some(q => on(w, q))), items };
