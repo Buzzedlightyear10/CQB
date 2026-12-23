@@ -4,7 +4,7 @@ Each scene comes from the same data the app's live 3D view uses (scenes3d.json),
 films match the lessons and their narration timing exactly. Poses are set per frame by a
 frame-change handler, the same way the app animates them.
 """
-import bpy, bmesh, json, math, os, time, urllib.request
+import bpy, bmesh, json, math, os, shutil, subprocess, time, urllib.request
 from mathutils import Vector, Matrix, Euler
 from mathutils.bvhtree import BVHTree
 
@@ -459,6 +459,13 @@ class Actor:
 
 
 FIG_N = [0]
+# person rig, in metres (facing +X, Z up): hip joints, thigh and shin, ankle above the sole, waist and neck pivots
+HIP = (0.1, 0.93)
+THIGH = Vector((0.012, 0, -0.44))
+ANKLE = Vector((-0.008, 0, -0.43))   # from the knee; the sole is 0.076 below the ankle
+SOLE = 0.076
+UPPER_Z = 0.97
+NECK = Vector((0.005, 0, 1.58))
 
 
 def make_person(kind, n, coll, night=False, hcol=None):
@@ -474,7 +481,7 @@ def make_person(kind, n, coll, night=False, hcol=None):
     else:
         top, pants = M[f'civ_top{idx % 5}'], M[f'civ_pants{idx % 4}']
     hand = M['glove'] if kind == 'o' else skin
-    legs = []
+    legs = []; A.ankles = []
     for side in (-1, 1):
         hip = empty('hip', bob, (0, side * 0.1, 0.93), coll)
         mb = MB()
@@ -490,19 +497,23 @@ def make_person(kind, n, coll, night=False, hcol=None):
             mb.sphere((0.055, 0, -0.03), 0.07, M['pad'], scale=(0.6, 1.0, 1.2), segs=(16, 10))
         bc = M['boot'] if kind == 'o' else (M['sole'] if kind == 'h' else M['boot'])
         mb.cyl((-0.012, 0, -0.33), (-0.005, 0, -0.43), 0.056, 0.058, bc, 16)
-        mb.box((0.25, 0.11, 0.09), (0.05, 0, -0.45), bc, bev=0.03)
-        mb.sphere((0.155, 0, -0.455), 0.055, bc, scale=(1, 1, 0.8), segs=(14, 8))
-        mb.box((0.28, 0.118, 0.026), (0.055, 0, -0.493), M['sole'], bev=0.008)
         mb.to_object('shin', knee, coll=coll)
-        legs.append((hip, knee))
+        # the foot is its own part, hinged at the ankle, so it can stay flat on the floor or roll over heel and toe
+        ankle = empty('ankle', knee, ANKLE, coll); mb = MB(); o = -ANKLE
+        mb.sphere(o + Vector((0.003, 0, 0.0)), 0.057, bc, segs=(14, 10))
+        mb.box((0.25, 0.11, 0.09), o + Vector((0.05, 0, -0.45)), bc, bev=0.03)
+        mb.sphere(o + Vector((0.155, 0, -0.455)), 0.055, bc, scale=(1, 1, 0.8), segs=(14, 8))
+        mb.box((0.28, 0.118, 0.026), o + Vector((0.055, 0, -0.493)), M['sole'], bev=0.008)
+        mb.to_object('foot', ankle, coll=coll)
+        legs.append((hip, knee)); A.ankles.append(ankle)
     mb = MB()
     mb.sphere((0, 0, 0.97), 0.16, pants, scale=(0.85, 1.15, 0.75))
     mb.capsule((0, 0, 1.25), 0.16, 0.34, top, scale=(0.78, 1.2, 1.0))
     mb.cyl((0, 0, 1.5), (0.005, 0, 1.61), 0.06, 0.052, skin, 14)
-    head = Vector((0.01, 0, 1.67))
-    mb.sphere(head, 0.105, skin, scale=(1.05, 0.95, 1.15), segs=(24, 16))
-    mb.cyl(head + Vector((0.1, 0, -0.005)), head + Vector((0.135, 0, -0.03)), 0.02, 0.008, skin, 8)
-    for s in (-1, 1): mb.sphere(head + Vector((-0.005, s * 0.1, 0)), 0.024, skin, scale=(0.6, 0.5, 1.0), segs=(10, 8))
+    head = Vector((0.01, 0, 1.67)); hb = MB()  # the head and what is on it turn at the neck
+    hb.sphere(head, 0.105, skin, scale=(1.05, 0.95, 1.15), segs=(24, 16))
+    hb.cyl(head + Vector((0.1, 0, -0.005)), head + Vector((0.135, 0, -0.03)), 0.02, 0.008, skin, 8)
+    for s in (-1, 1): hb.sphere(head + Vector((-0.005, s * 0.1, 0)), 0.024, skin, scale=(0.6, 0.5, 1.0), segs=(10, 8))
     for s in (-1, 1): mb.sphere((0, s * 0.21, 1.47), 0.078, top, segs=(16, 12))
     H = lambda x, y, z: head + Vector((x, y, z))
     if kind == 'o':
@@ -520,35 +531,39 @@ def make_person(kind, n, coll, night=False, hcol=None):
         mb.box((0.28, 0.39, 0.055), (0, 0, 1.0), M['gear'], bev=0.05)            # belt
         mb.box((0.06, 0.06, 0.1), (-0.06, 0.17, 1.0), M['gear'], bev=0.01)
         mb.box((0.06, 0.06, 0.1), (-0.06, -0.17, 1.0), M['gear'], bev=0.01)
-        mb.sphere(H(-0.005, 0, 0.02), 0.13, M['helmet'], scale=(1.07, 1.03, 1.0), segs=(28, 18), cut=-0.005)
+        hb.sphere(H(-0.005, 0, 0.02), 0.13, M['helmet'], scale=(1.07, 1.03, 1.0), segs=(28, 18), cut=-0.005)
         for s in (-1, 1):
-            mb.box((0.12, 0.014, 0.024), H(-0.005, s * 0.13, 0.0), M['poly'], bev=0.004)
-            mb.cyl(H(-0.01, s * 0.105, -0.035), H(-0.01, s * 0.142, -0.035), 0.047, 0.047, M['poly'], 18)
-            mb.box((0.06, 0.006, 0.035), H(-0.05, s * 0.134, 0.07), M[f'id{n}'] if str(n) in ('1', '2', '3', '4') else M['idb'], bev=0.002)
-        mb.box((0.04, 0.05, 0.035), H(0.125, 0, 0.07), M['poly'], bev=0.005)    # shroud
-        mb.box((0.055, 0.075, 0.055), H(-0.13, 0, 0.07), M['poly'], bev=0.01)  # battery pack
-        mb.cyl(H(-0.04, 0, 0.13), H(-0.04, 0, 0.16), 0.014, 0.012, M['poly'], 12)  # IR strobe
+            hb.box((0.12, 0.014, 0.024), H(-0.005, s * 0.13, 0.0), M['poly'], bev=0.004)
+            hb.cyl(H(-0.01, s * 0.105, -0.035), H(-0.01, s * 0.142, -0.035), 0.047, 0.047, M['poly'], 18)
+            hb.box((0.06, 0.006, 0.035), H(-0.05, s * 0.134, 0.07), M[f'id{n}'] if str(n) in ('1', '2', '3', '4') else M['idb'], bev=0.002)
+        hb.box((0.04, 0.05, 0.035), H(0.125, 0, 0.07), M['poly'], bev=0.005)    # shroud
+        hb.box((0.055, 0.075, 0.055), H(-0.13, 0, 0.07), M['poly'], bev=0.01)  # battery pack
+        hb.cyl(H(-0.04, 0, 0.13), H(-0.04, 0, 0.16), 0.014, 0.012, M['poly'], 12)  # IR strobe
         if night:  # quad-tube night vision down over the eyes
-            mb.box((0.04, 0.12, 0.03), H(0.135, 0, 0.035), M['poly'], bev=0.006)
+            hb.box((0.04, 0.12, 0.03), H(0.135, 0, 0.035), M['poly'], bev=0.006)
             for y in (-0.058, -0.022, 0.022, 0.058):
-                mb.cyl(H(0.12, y, 0.01), H(0.2, y * 1.08, 0.01), 0.017, 0.017, M['poly'], 14)
-                mb.cyl(H(0.2, y * 1.08, 0.01), H(0.205, y * 1.08, 0.01), 0.015, 0.015, M['lens'], 14)
+                hb.cyl(H(0.12, y, 0.01), H(0.2, y * 1.08, 0.01), 0.017, 0.017, M['poly'], 14)
+                hb.cyl(H(0.2, y * 1.08, 0.01), H(0.205, y * 1.08, 0.01), 0.015, 0.015, M['lens'], 14)
         else:      # flipped up on the helmet, glasses on
-            mb.box((0.04, 0.12, 0.03), H(0.12, 0, 0.12), M['poly'], bev=0.006)
+            hb.box((0.04, 0.12, 0.03), H(0.12, 0, 0.12), M['poly'], bev=0.006)
             for y in (-0.058, -0.022, 0.022, 0.058):
-                mb.cyl(H(0.1, y, 0.135), H(0.13, y, 0.2), 0.016, 0.016, M['poly'], 12)
-            mb.box((0.022, 0.17, 0.034), H(0.105, 0, 0.012), M['metal'], bev=0.008)
+                hb.cyl(H(0.1, y, 0.135), H(0.13, y, 0.2), 0.016, 0.016, M['poly'], 12)
+            hb.box((0.022, 0.17, 0.034), H(0.105, 0, 0.012), M['metal'], bev=0.008)
     elif kind == 'h':
         mb.box((0.26, 0.34, 0.24), (0.03, 0, 1.22), M['threat_rig'], bev=0.03)
         for y in (-0.09, 0, 0.09): mb.box((0.06, 0.075, 0.12), (0.17, y, 1.17), M['threat_rig'], bev=0.012)
-        mb.sphere(H(-0.005, 0, 0.02), 0.117, M['shemagh'], scale=(1.05, 1.0, 1.0), segs=(22, 12), cut=-0.02)
-        mb.cyl(H(0.0, 0, -0.11), H(0.01, 0, -0.04), 0.1, 0.105, M['shemagh'], 20)
-        mb.sphere(H(-0.06, 0, -0.06), 0.07, M['shemagh'], scale=(1, 1.3, 1.1), segs=(14, 10))
+        hb.sphere(H(-0.005, 0, 0.02), 0.117, M['shemagh'], scale=(1.05, 1.0, 1.0), segs=(22, 12), cut=-0.02)
+        hb.cyl(H(0.0, 0, -0.11), H(0.01, 0, -0.04), 0.1, 0.105, M['shemagh'], 20)
+        hb.sphere(H(-0.06, 0, -0.06), 0.07, M['shemagh'], scale=(1, 1.3, 1.1), segs=(14, 10))
     else:
-        mb.sphere(H(-0.012, 0, 0.022), 0.113, M['hair'], scale=(1.05, 1.0, 1.0), segs=(20, 12), cut=-0.03)
-    body = mb.to_object('body', bob, coll=coll)
+        hb.sphere(H(-0.012, 0, 0.022), 0.113, M['hair'], scale=(1.05, 1.0, 1.0), segs=(20, 12), cut=-0.03)
+    # the upper body turns at the waist (against the hips), the head at the neck
+    upper = empty('upper', bob, (0, 0, UPPER_Z), coll)
+    body = mb.to_object('body', upper, coll=coll); body.location = (0, 0, -UPPER_Z)
+    headE = empty('head', upper, NECK - Vector((0, 0, UPPER_Z)), coll)
+    hb.to_object('head', headE, coll=coll).location = -NECK
 
-    arms = empty('arms', bob, (0, 0, 1.47), coll)
+    arms = empty('arms', upper, (0, 0, 1.47 - UPPER_Z), coll)
     A.arm_swing = []
     sleeve = top
     SH = [Vector((0, 0.21, 0)), Vector((0, -0.21, 0))]
@@ -575,7 +590,7 @@ def make_person(kind, n, coll, night=False, hcol=None):
                 band = s.lerp(e, 0.45); d = (e - s).normalized() * 0.025
                 mb.cyl(band - d, band + d, 0.067, 0.067, M[f'id{n}'] if str(n) in ('1', '2', '3', '4') else M['idb'], 16)
         mb.to_object('arms', arms, coll=coll)
-    A.root, A.bob, A.legs, A.arms = root, bob, legs, arms
+    A.root, A.bob, A.legs, A.arms, A.upper, A.head = root, bob, legs, arms, upper, headE
     A.muzzle = empty('muzzle', arms, (0.08 + 0.75, -0.06, -0.08 + 0.004), coll) if kind != 'c' else None
     A.light_at = empty('light', arms, (0.08 + 0.39, -0.1, -0.08), coll) if kind == 'o' else None
     A.laser_at = empty('laser', arms, (0.08 + 0.37, -0.06, -0.08 + 0.066), coll) if kind == 'o' else None
@@ -1039,8 +1054,14 @@ def build_scene(rec, res=(1280, 800), samples=8):
     cam_data.sensor_fit = 'VERTICAL'; cam_data.angle_y = math.radians(38); cam_data.clip_start = 0.1; cam_data.clip_end = 300
     L = S.get('loop', 8); C.L = L; C.once = bool(S.get('once')); C.isM3 = isM3; C.S = S; C.night = night
     for A in acts:
-        A.gait = None
+        A.gait = None; A.mo = None
         if A.kind in ('dog', 'o', 'h', 'c'): precompute_gait(C, A)
+    # people walk the way they do in the app: motion.js, baked by Node (the old sine walk if Node is missing)
+    baked = bake_motion(rec)
+    if baked:
+        for b in baked['actors']:
+            A = acts[b['i']]
+            if A.kind in ('o', 'h', 'c'): A.mo = (b['rows'], baked['dt'])
     # cut away the walls between the camera and the action, as the app does (they still cast shadows)
     v = C.view; cp = camera_pos(C, 0.5)
     cx, cy = cp.x - v['tx'], cp.y - v['ty']; cl = math.hypot(cx, cy) or 1
@@ -1081,6 +1102,123 @@ def actor_xy(C, a, t):
     return (x, -y) if C.isM3 else W(x, y)
 
 
+def _find_node():
+    for p in (shutil.which('node'), os.path.expanduser('~/.local/bin/node'), '/opt/homebrew/bin/node', '/usr/local/bin/node'):
+        if p and os.path.exists(p): return p
+    return None
+
+
+def _find_bake():
+    here = os.path.dirname(os.path.abspath(__file__)) if '__file__' in globals() else BASE
+    for p in (os.environ.get('CQB_BAKE'), os.path.join(here, 'motion_bake.js'), os.path.join(BASE, 'motion_bake.js')):
+        if p and os.path.exists(p): return p
+    return None
+
+
+def bake_motion(rec):
+    """Runs blender/motion_bake.js (the app's motion.js) on this scene: every person's state FPS * sub times a second."""
+    node, js = _find_node(), _find_bake()
+    if not node or not js:
+        print(f'cqb_build: WARNING no {"Node" if not node else "motion_bake.js"} found, people use the old walk'); return None
+    try:
+        r = subprocess.run([node, js, '-', '--fps', str(FPS), '--sub', '4'], input=json.dumps(rec).encode(), capture_output=True, timeout=120)
+        if r.returncode: raise RuntimeError(r.stderr.decode()[:400])
+        out = json.loads(r.stdout); assert out['cols'] == MO_COLS, out['cols']
+        return out
+    except Exception as e:
+        print(f'cqb_build: WARNING motion bake failed ({e!r}), people use the old walk'); return None
+
+
+MO_COLS = ['x', 'z', 'y', 'yaw', 'hips', 'lean', 'roll', 'head', 'bob', 'lat', 'swing', 'w', 'v',
+           'f0x', 'f0z', 'f0y', 'f0yaw', 'f0pitch', 'f0air', 'f1x', 'f1z', 'f1y', 'f1yaw', 'f1pitch', 'f1air']
+MO = {k: i for i, k in enumerate(MO_COLS)}
+
+
+def mo_at(A, t):
+    """Baked state at time t (between samples: straight line, which motion.js itself does between its own)."""
+    rows, dt = A.mo; x = max(0.0, t / dt); i = min(int(x), len(rows) - 2); f = min(1.0, x - i)
+    a, b = rows[i], rows[i + 1]
+    s = [p + (q - p) * f for p, q in zip(a, b)]
+    for k in ('f0air', 'f1air'): s[MO[k]] = a[MO[k]] if f < 0.5 else b[MO[k]]
+    return s
+
+
+def mo_xy(C, x, z):
+    """motion.js metres (x right, z = plan y down) -> Blender ground position."""
+    return (x, -z) if C.isM3 else (x - 240 * PX, -(z - 150 * PX))
+
+
+_L1, _L2 = THIGH.length, ANKLE.length
+_B0 = None
+
+
+def _basis(a, f):
+    """Rotation whose columns are f (forward, made square to a), a x f, a."""
+    f = (f - a * f.dot(a)).normalized()
+    return Matrix((f, a.cross(f), a)).transposed()
+
+
+def pose_walker(C, A, s, base):
+    """Puts a person where motion.js says: root on the path, weight, hips, lean and head on the body, and each leg bent
+    (two-bone IK) so its foot sits exactly on the baked footprint, flat or rolling over heel and toe."""
+    global _B0
+    if _B0 is None: _B0 = _basis(THIGH.normalized(), Vector((1, 0, 0)))
+    g = lambda k: s[MO[k]]
+    px, py = mo_xy(C, g('x'), g('z')); yaw = g('yaw'); lat = g('lat'); hips = g('hips'); lean = g('lean'); roll = g('roll')
+    A.root.location = (px, py, g('y') + base); A.root.rotation_euler = (0, 0, -yaw)
+    # motion.js lat and roll are to the figure's right; in Blender that is -Y. Its hips and head turn the way yaw does,
+    # which is -Z here (the root uses -yaw too). Lean is forward, +Y rotation here.
+    A.bob.location = (0, -lat, g('bob')); A.bob.rotation_euler = (roll, lean, -hips)
+    A.upper.location = (0, 0.45 * lat, UPPER_Z); A.upper.rotation_euler = (-0.6 * roll, 0, hips)
+    A.head.rotation_euler = (0, -0.8 * lean, -0.75 * g('head'))
+    if A.kind in ('o', 'h'): A.arms.rotation_euler = (0, -lean + (0.55 if within(C.t, A.a.get('down')) else 0.0), 0)
+    if A.arm_swing:  # free arms swing against the legs: left arm forward as the right foot lands
+        sw = g('swing') * 0.42
+        A.arm_swing[0].rotation_euler = (0, -sw, 0); A.arm_swing[1].rotation_euler = (0, sw, 0)
+    Rr = Matrix.Rotation(-yaw, 3, 'Z'); Re = A.bob.rotation_euler.to_matrix(); Rb = Rr @ Re
+    feet = []
+    for i in (0, 1):
+        side = (-1, 1)[i]; f = 'f1' if side < 0 else 'f0'   # legs[0] is the right leg (-Y), motion.js foot 1
+        fx, fy = mo_xy(C, g(f + 'x'), g(f + 'z')); h = -g(f + 'yaw')
+        feet.append((side, Vector((fx, fy, g(f + 'y') + base)), h, g(f + 'pitch'), g(f + 'y') - g('y')))
+    hipw = lambda side, bz: Vector(A.root.location) + Rr @ (Vector((0, -lat, bz)) + Re @ Vector((0, side * HIP[0], HIP[1])))
+    # a long stride at a run is more than a straight leg can reach: sink the hips for the foot on the ground (smoothly,
+    # weighted by how close the foot is to the floor), up to a running crouch
+    reach = (_L1 + _L2) * 0.985; drop = 0.0
+    for side, F, h, pit, lift in feet:
+        hp = hipw(side, g('bob')); v = F + Vector((0, 0, SOLE)) - hp; dh = Vector((v.x, v.y)).length
+        need = -v.z - math.sqrt(max(0.0, reach * reach - min(dh, reach) ** 2))
+        drop = max(drop, max(0.0, min(need, 0.16)) * max(0.0, min(1.0, 1 - lift / 0.04)))
+    A.bob.location = (0, -lat, g('bob') - drop)
+    Mb = (Matrix.Translation(A.root.location) @ Rr.to_4x4()) @ (Matrix.Translation(A.bob.location) @ Re.to_4x4())
+    Mi = Mb.inverted(); Ri = Rb.transposed()
+
+    def ankle_at(F, d, Rz, pit):
+        pv = 0.19 if pit < 0 else -0.07   # roll over the toe (heel up) or the heel (toes up); that edge stays on the floor
+        Rf = Rz @ Matrix.Rotation(-pit, 3, 'Y')
+        return F + d * pv + Rf @ Vector((-pv, 0, SOLE)), Rf
+
+    for i, (hip, knee) in enumerate(A.legs):
+        side, F, h, pit, lift = feet[i]
+        d = Vector((math.cos(h), math.sin(h), 0)); Rz = Matrix.Rotation(h, 3, 'Z'); hp = Vector((0, side * HIP[0], HIP[1]))
+        ank, Rf = ankle_at(F, d, Rz, pit)
+        if (Mi @ ank - hp).length > reach:  # still too far: come up on the toes behind, or the heel in front, as far as it takes
+            back = (Mi @ ank - hp).x < 0; lo, hi = 0.0, 0.9 if back else 0.5
+            for _ in range(14):
+                mid = (lo + hi) / 2; q = ankle_at(F, d, Rz, pit + (-mid if back else mid))[0]
+                lo, hi = (mid, hi) if (Mi @ q - hp).length > reach else (lo, mid)
+            ank, Rf = ankle_at(F, d, Rz, pit + (-hi if back else hi))
+        a_b = Mi @ ank
+        pole = Ri @ d + Vector((0.8, 0, 0))   # the knee points where the foot points
+        kn = ik(hp, a_b, _L1, _L2, pole)
+        Rh = _basis((kn - hp).normalized(), pole) @ _B0.transposed()
+        sh = Rh.transposed() @ (a_b - kn)
+        th = math.atan2(sh.x, sh.z) - math.atan2(ANKLE.x, ANKLE.z)
+        hip.rotation_euler = Rh.to_euler('XYZ', hip.rotation_euler); knee.rotation_euler = (0, th, 0)
+        Rl = Rb @ Rh @ Matrix.Rotation(th, 3, 'Y')
+        A.ankles[i].rotation_euler = (Rl.transposed() @ Rf).to_euler('XYZ', A.ankles[i].rotation_euler)
+
+
 def precompute_gait(C, A):
     """Cumulative distance and smoothed speed on a fine time grid."""
     n = int(C.L / GDT) + 2; cum = [0.0]; spd = [0.0]; prev = actor_xy(C, A.a, 0); sp = 0.0; tau = 0.084
@@ -1116,6 +1254,7 @@ def cqb_pose(scene, depsgraph=None):
     tt = (f - 1) / FPS; t = min(tt, C.L) if C.once else tt % C.L
     u = (f - 1) / max(1, scene.frame_end - 1)
     C.cam.location = camera_pos(C, u); look_at(C.cam, (C.view['tx'], C.view['ty'], C.view['tz']))
+    C.t = t
     for A in C.acts:
         a = A.a; x, y, ang, lv = kf(a.get('p'), t)
         if C.isM3: px, py, pz = x, -y, (lv or 0) * C.S.get('fh', FLOOR_H)
@@ -1136,8 +1275,11 @@ def cqb_pose(scene, depsgraph=None):
             A.ring.scale = (s, s, 1) if on else (1e-4,) * 3
         if A.marker: A.marker.rotation_euler = (0, 0, t * 1.8); A.marker.location.z = (2.2 if A.kind == 'h' else 2.1) + 0.05 * math.sin(t * 3)
         if hasattr(A, 'arms') and A.kind in ('o', 'h'): A.arms.rotation_euler = (0, 0.55 if within(t, a.get('down')) else 0.0, 0)
-        # gait from distance travelled (same model as the app), precomputed so subframes are consistent
-        if A.kind in ('dog', 'o', 'h', 'c') and A.gait:
+        if getattr(A, 'mo', None):
+            ms = mo_at(A, t)
+            pose_walker(C, A, ms, 0.0 if C.isM3 or ms[MO['y']] else (a.get('lv') or 0) * FLOOR_H)
+        # old walk: gait from distance travelled, precomputed so subframes are consistent (dogs, or people without Node)
+        elif A.kind in ('dog', 'o', 'h', 'c') and A.gait:
             amp, dist = gait_at(A, t)
             if A.kind == 'dog':
                 ph0 = dist * 9

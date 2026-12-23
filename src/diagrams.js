@@ -95,16 +95,18 @@ function op(x, y, ang, o = {}) {
   if (o.cone) s += cone(x, y, ang, o.cone, o.spread || 30, o.coneCol || col, o.coneOp || 0.22, o.dashed);
   const a = rad(ang), ca = Math.cos(a), sa = Math.sin(a);
   const P = (f, sd) => [x + (ca * f - sa * sd) * sc, y + (sa * f + ca * sd) * sc];
+  // o.twist: degrees the shoulders turn with a step while the rifle stays on its line
+  const bang = ang + (o.twist || 0), b = rad(bang), cb = Math.cos(b), sb = Math.sin(b), Q = (f, sd) => [x + (cb * f - sb * sd) * sc, y + (sb * f + cb * sd) * sc];
   const down = o.muzzleDown;
   const [m1x, m1y] = P(down ? 10 : 24, 1.5), [g1x, g1y] = P(-2, 2.5);
-  const [lsx, lsy] = P(0, -8), [rsx, rsy] = P(0, 8), [hx, hy] = P(down ? 7 : 12, 1.5), [h2x, h2y] = P(3, 4);
+  const [lsx, lsy] = Q(0, -8), [rsx, rsy] = Q(0, 8), [hx, hy] = P(down ? 7 : 12, 1.5), [h2x, h2y] = P(3, 4);
   s += `<ellipse cx="${x + 2.5}" cy="${y + 3.5}" rx="${15 * sc}" ry="${13 * sc}" fill="url(#sh)"/>`;
   s += `<line x1="${lsx}" y1="${lsy}" x2="${hx}" y2="${hy}" stroke="${col}" stroke-width="${3.2 * sc}" stroke-linecap="round"/>`;
   s += `<line x1="${g1x}" y1="${g1y}" x2="${m1x}" y2="${m1y}" stroke="#0B1417" stroke-width="${3.6 * sc}" stroke-linecap="round" ${down ? 'stroke-dasharray="3 2.5"' : ''}/>`;
   s += `<line x1="${g1x}" y1="${g1y}" x2="${m1x}" y2="${m1y}" stroke="${col}" stroke-opacity=".55" stroke-width="${1.2 * sc}" stroke-linecap="round"/>`;
   s += `<line x1="${rsx}" y1="${rsy}" x2="${h2x}" y2="${h2y}" stroke="${col}" stroke-width="${3.2 * sc}" stroke-linecap="round"/>`;
-  s += `<ellipse cx="${x}" cy="${y}" rx="${6 * sc}" ry="${10.5 * sc}" transform="rotate(${ang} ${x} ${y})" fill="${col}" stroke="#0B1417" stroke-width="1.4"/>`;
-  s += `<ellipse cx="${x}" cy="${y}" rx="${6 * sc}" ry="${10.5 * sc}" transform="rotate(${ang} ${x} ${y})" fill="#000" fill-opacity=".18"/>`;
+  s += `<ellipse cx="${x}" cy="${y}" rx="${6 * sc}" ry="${10.5 * sc}" transform="rotate(${bang} ${x} ${y})" fill="${col}" stroke="#0B1417" stroke-width="1.4"/>`;
+  s += `<ellipse cx="${x}" cy="${y}" rx="${6 * sc}" ry="${10.5 * sc}" transform="rotate(${bang} ${x} ${y})" fill="#000" fill-opacity=".18"/>`;
   s += `<circle cx="${x}" cy="${y}" r="${6.2 * sc}" fill="${col}" stroke="#0B1417" stroke-width="1.4"/><circle cx="${x}" cy="${y}" r="${6.2 * sc}" fill="url(#hl)"/>`;
   if (o.n) { const [bx, by] = P(-9, -9); s += `<circle cx="${bx}" cy="${by}" r="${6.2}" fill="#0B1417" stroke="${col}" stroke-width="1.2"/><text x="${bx}" y="${by + 3.2}" text-anchor="middle" class="dl n2" fill="${K.ink}">${o.n}</text>`; }
   return s;
@@ -181,7 +183,7 @@ const spots = new WeakMap();
 function spot(S, b) {
   let at = spots.get(b); if (at) return at;
   const w = b[4].length * 7 + 22, who = [];
-  for (let t = b[0]; t <= b[1]; t += 0.1) for (const a of S.actors || []) if (a.p && !a.heli && !within(t, a.hide) && !within(t, a.unseen) && !(a.from !== undefined && t < a.from)) who.push(kf(a.p, t));
+  for (let t = b[0]; t <= b[1]; t += 0.1) for (const a of S.actors || []) if (a.p && !a.heli && !within(t, a.hide) && !within(t, a.unseen) && !(a.from !== undefined && t < a.from)) who.push(where(a.p, t));
   // 18 px: a figure's body and its number badge
   const under = ([x, y]) => who.filter(q => q[0] > x - w / 2 - 18 && q[0] < x + w / 2 + 18 && q[1] > y - 45 && q[1] < y + 13).length;
   const tries = [];
@@ -738,7 +740,8 @@ D.hero = t => pieFrame(t, { id: 'h', noGrid: false });
 
 window.DIAGRAMS = D;
 window.DIAGRAM_DEFS = DEFS; window.DIAGRAM_OVERLAY = OVERLAY;
-window.DIAGRAM_KF = (p, t) => kf(p, t);
+window.DIAGRAM_KF = (p, t) => kf(p, t); // exactly on the keyframes, eased between them (kept as it was)
+window.DIAGRAM_AT = (p, t) => place(p, t).slice(0, 3); // [x, y, degrees] where a plan draws the figure at t
 window.DIAGRAM_K = K;
 window.DIAGRAM_SYM = { op, hostile, civ };
 
@@ -760,9 +763,48 @@ function kf(p, t) {
   }
   return p[p.length - 1].slice(1);
 }
+// Where a figure is drawn. With motion.js on the page (the live 3D view's walk) it flows through its keyframes instead of
+// stopping dead at each one: it slows for a corner, stops only where two keys hold it, and turns smoothly. Plans are drawn
+// in 1/32 m, as the 3D view reads them, so motion.js's speeds and step lengths stay in metres. One made motion per path,
+// kept for as long as the path is: plans are drawn every frame. Without motion.js, kf as before.
+const PER_M = 32, moves = new WeakMap();
+function mover(p) {
+  const M = typeof window !== 'undefined' && window.CQBMotion;
+  if (!M || !p || p.length < 2) return null;
+  let m = moves.get(p); if (!m) { m = M.make(p, 1 / PER_M, 3, { seed: Math.round(p[0][1] * 7 + p[0][2] * 13) }); moves.set(p, m); /* own step rhythm per man, from where he starts */ }
+  return m;
+}
+// [x, y] only: cheap enough for trails and paths
+function where(p, t) { const m = mover(p); if (!m) return kf(p, t); const q = m.pos(t); return [q[0] * PER_M, q[1] * PER_M]; }
+// [x, y, degrees, state]: state is motion.js's walk (speed, step phase, feet) or undefined on the fallback
+function place(p, t) {
+  const m = mover(p); if (!m) return kf(p, t);
+  const st = m.state(t); return [st.x * PER_M, st.z * PER_M, st.yaw * 180 / Math.PI, st];
+}
+// Boots under a walking figure, planted where they land and swapped step by step. Nothing at all when standing.
+function boots(st, c) {
+  const w = st ? st.w : 0; if (w < 0.05) return '';
+  let s = '';
+  for (const f of st.feet) {
+    const x = (f.x * PER_M).toFixed(1), y = (f.z * PER_M).toFixed(1), op = (0.7 * w * (f.air ? 0.5 : 1)).toFixed(2);
+    s += `<ellipse cx="${x}" cy="${y}" rx="${f.air ? 2.4 : 2.8}" ry="1.7" transform="rotate(${(f.yaw * 180 / Math.PI).toFixed(1)} ${x} ${y})" fill="#0B1417" fill-opacity="${op}" stroke="${c}" stroke-opacity="${(op * 0.6).toFixed(2)}" stroke-width=".8"/>`;
+  }
+  return s;
+}
 function doorsOf(s) {
   if (!s) return [];
   return s.split(',').map(d => { const [side, r] = d.split(':'); const [a, b] = r.split('-').map(Number); return { side, a, b }; });
+}
+// The dotted planned path: the same flowing line the figure walks, worked out once per path
+const routes = new WeakMap();
+function route(p) {
+  let r = routes.get(p); if (r) return r;
+  const t0 = p[0][0], t1 = p[p.length - 1][0], pts = [];
+  if (!mover(p)) { for (let k = 0; k <= 24; k++) { const q = kf(p, t0 + (t1 - t0) * k / 24); pts.push(q[0].toFixed(1) + ',' + q[1].toFixed(1)); } return pts.join(' '); }
+  // fine steps in time, keeping a point only once the figure has moved on from the last one, so corners stay round
+  let last = null; const n = Math.max(24, Math.ceil((t1 - t0) * 30));
+  for (let k = 0; k <= n; k++) { const q = where(p, t0 + (t1 - t0) * k / n); if (!last || k === n || Math.hypot(q[0] - last[0], q[1] - last[1]) >= 2) { pts.push(q[0].toFixed(1) + ',' + q[1].toFixed(1)); last = q; } }
+  r = pts.join(' '); routes.set(p, r); return r;
 }
 D.plan = (t0, S) => {
   const L = S.loop || 8, t = S.once ? Math.min(t0, L) : t0 % L;
@@ -784,29 +826,28 @@ D.plan = (t0, S) => {
   }
   for (const a of S.actors || []) {
     if (a.k && a.k !== 'o' || !a.p || a.p.length < 2) continue;
-    const pts = []; const t0 = a.p[0][0], t1 = a.p[a.p.length - 1][0];
-    for (let k = 0; k <= 24; k++) { const q = kf(a.p, t0 + (t1 - t0) * k / 24); pts.push(q[0].toFixed(1) + ',' + q[1].toFixed(1)); }
-    s += `<polyline points="${pts.join(' ')}" fill="none" stroke="${(!a.col && HUE2[a.n]) || col(a.col || 'b')}" stroke-opacity=".28" stroke-width="1.4" stroke-dasharray="3 4"/>`;
+    s += `<polyline points="${route(a.p)}" fill="none" stroke="${(!a.col && HUE2[a.n]) || col(a.col || 'b')}" stroke-opacity=".28" stroke-width="1.4" stroke-dasharray="3 4"/>`;
   }
   for (const a of S.actors || []) {
     if (!a.p || a.p.length < 2 || within(t, a.hide) || within(t, a.unseen)) continue;
     const c = a.k === 'h' ? K.red : a.k === 'c' ? K.green : col(a.col || 'b');
-    let prev = kf(a.p, t);
+    let prev = where(a.p, t);
     for (let k = 1; k <= 7; k++) {
-      const q = kf(a.p, Math.max(0, t - k * 0.18));
+      const q = where(a.p, Math.max(0, t - k * 0.18));
       if (Math.hypot(q[0] - prev[0], q[1] - prev[1]) < 0.6) break;
       s += `<circle cx="${q[0]}" cy="${q[1]}" r="${2.6 - k * 0.25}" fill="${c}" opacity="${0.4 - k * 0.05}"/>`; prev = q;
     }
   }
   for (const a of S.actors || []) {
     if (within(t, a.hide) || (a.from !== undefined && t < a.from)) continue;
-    const [x, y, ang] = kf(a.p, t);
+    const [x, y, ang, st] = place(a.p, t);
     if (a.heli) { s += heliG(x, y, ang, t, a.n); continue; }
     if (a.dog) { s += dogG(x, y, ang, a.k === 'h' ? K.red : col(a.col || 'b'), a.n); continue; }
     if (a.drone) { s += droneG(x, y, ang, { col: a.k === 'h' ? K.red : col(a.col || 'y'), fp: a.fp === undefined ? 34 : a.fp, n: a.n }); continue; }
+    if (!within(t, a.unseen)) s += boots(st, a.k === 'h' ? K.red : a.k === 'c' ? K.green : col(a.col || 'b'));
     if (a.k === 'h') s += hostile(x, y, { hidden: within(t, a.unseen), seen: within(t, a.seen), cone: a.cone && !within(t, a.nocone) ? a.cone : 0, ang, spread: a.spread || 24, coneOp: 0.16 });
     else if (a.k === 'c') s += civ(x, y, { hidden: within(t, a.unseen) });
-    else s += op(x, y, ang, { n: a.n, col: col(a.col || 'b'), cone: a.cone && !within(t, a.nocone) && !within(t, a.down) ? a.cone : 0, spread: a.spread || 30, muzzleDown: within(t, a.down), coneCol: a.ccol ? col(a.ccol) : (!a.col && HUE2[a.n]) || undefined });
+    else s += op(x, y, ang, { n: a.n, col: col(a.col || 'b'), cone: a.cone && !within(t, a.nocone) && !within(t, a.down) ? a.cone : 0, spread: a.spread || 30, muzzleDown: within(t, a.down), twist: st ? -4 * st.swing : 0, coneCol: a.ccol ? col(a.ccol) : (!a.col && HUE2[a.n]) || undefined });
   }
   for (const l of S.labels || []) {
     if (l[0] !== null && (t < l[0] || t >= l[1])) continue;

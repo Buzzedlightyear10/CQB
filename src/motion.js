@@ -34,8 +34,11 @@
     };
   }
 
-  function make(p, k = 1, fh = 3) {
+  // o.seed: which man this is, so a team doesn't step in lockstep or sway as one (stride a few per cent longer or shorter, own idle rhythm)
+  function make(p, k = 1, fh = 3, o = {}) {
     if (!p || !p.length) p = [[0, 0, 0, 0]];
+    const rnd = j => { if (o.seed === undefined) return 0.5; const v = Math.sin((o.seed + 1) * 127.1 + j * 311.7) * 43758.5453; return v - Math.floor(v); };
+    const stride = 1 + 0.1 * (rnd(1) - 0.5), sway = 2 * Math.PI / (4.2 + 1.8 * rnd(2)), look = 2 * Math.PI / (6.5 + 3 * rnd(3)), ph1 = 6.283 * rnd(4), ph2 = 6.283 * rnd(5), lag = 1.1 * (rnd(6) - 0.5);
     const at = path(p, k, fh), N = Math.ceil((p[p.length - 1][0] + 0.6) / DT) + 1, X = [], Z = [], Y = [], A = [], V = [], F = [0], rad = Math.PI / 180;
     for (let i = 0; i < N; i++) { const q = at(i * DT); X[i] = q[0]; Z[i] = q[1]; Y[i] = q[2]; A[i] = q[3] * rad; }
     const g = (B, i) => B[clamp(i, 0, N - 1)], get = (B, t) => { const f = clamp(t / DT, 0, N - 1), i = Math.floor(f); return i >= N - 1 ? B[N - 1] : mix(B[i], B[i + 1], f - i); };
@@ -55,9 +58,9 @@
       F[i] = phase; if (cut(i)) { phase += 1; F[i] = phase; halt(i); order.push(order[order.length - 1]); continue; }
       if (go[i] < 0.03 * DT) continue;
       let e = i, still = 0, dist = 0, raw = 0; const R = [];
-      while (e < N && !cut(e) && still < 7) { still = go[e] < 0.03 * DT ? still + 1 : 0; dist += go[e]; raw += go[e] / clamp(0.32 + 0.15 * V[e], 0.32, 0.92); R.push(raw); e++; }
+      while (e < N && !cut(e) && still < 7) { still = go[e] < 0.03 * DT ? still + 1 : 0; dist += go[e]; raw += go[e] / (stride * clamp(0.32 + 0.15 * V[e], 0.32, 0.92)); R.push(raw); e++; }
       if (dist < 0.13) { for (let j = i; j < e; j++) F[j] = phase; i = e - 1; continue; } // a shift of weight, no step
-      const n = Math.max(2, Math.round(raw)), base = phase, last = e - 1; for (let j = i; j < e; j++) F[j] = base + R[j - i] / raw * n;
+      const n = Math.max(2, Math.round(raw)), base = phase, last = e - 1; for (let j = i; j < e; j++) { const u = R[j - i] / raw; F[j] = base + (u + lag * clamp(((e - i) * DT / n - 0.2) / 0.12) * Math.sin(2 * Math.PI * u) / (2 * Math.PI)) * n; } // each man's own rhythm inside the move
       const when = ph => { let a = i, b = last; while (a < b) { const m = (a + b) >> 1; if (F[m] < ph) a = m + 1; else b = m; } return a; };
       // the foot on the side of the move goes first, otherwise the rear one
       const q = when(base + 0.6), sx = -(X[q] - X[i]) * Math.sin(A[i]) + (Z[q] - Z[i]) * Math.cos(A[i]), fx = (X[q] - X[i]) * Math.cos(A[i]) + (Z[q] - Z[i]) * Math.sin(A[i]);
@@ -85,10 +88,12 @@
       const ph = get(F, t), v = get(V, t), yaw = get(A, t), n = Math.floor(ph + 1e-6), fr = clamp(ph - n), side = (order[Math.min(n, order.length - 1)] ? 1 : -1), w = clamp(v / 0.9), c = Math.cos(yaw), s = Math.sin(yaw), h = 0.12;
       const vel = q => [(get(X, q + h) - get(X, q - h)) / (2 * h), (get(Z, q + h) - get(Z, q - h)) / (2 * h)], a = vel(t - 0.09), b = vel(t + 0.09), lim = q => clamp(q, -14, 14), ax = lim((b[0] - a[0]) / 0.18), az = lim((b[1] - a[1]) / 0.18), vx = clamp((a[0] + b[0]) / 2, -5, 5), vz = clamp((a[1] + b[1]) / 2, -5, 5);
       const hips = mean(H, t, -0.05, 0.05) - clamp(yaw - mean(A, t, -0.3, 0.02), -0.4, 0.4);
+      // standing: weight drifts slowly from foot to foot and the eyes scan a little, each man in his own rhythm (fades out as he walks)
+      const rest = (1 - w) * (1 - w), sw = Math.sin(sway * t + ph1), sc = Math.sin(look * t + ph2) + 0.35 * Math.sin(2.3 * look * t + ph1);
       return {
-        x: get(X, t), y: get(Y, t), z: get(Z, t), yaw, v, w, phase: ph, hips: hips + side * 0.09 * w * Math.cos(Math.PI * fr) * -(0.4 + 0.6 * Math.abs(vx * c + vz * s) / Math.max(0.2, hyp(vx, vz))),
-        lean: clamp(0.05 * w + 0.045 * (vx * c + vz * s) + 0.016 * (ax * c + az * s), -0.07, 0.27), roll: clamp(0.02 * (vz * c - vx * s) + 0.012 * (az * c - ax * s), -0.12, 0.12),
-        head: clamp(mean(A, t, 0.1, 0.3) - yaw, -0.6, 0.6), bob: -0.016 * w * Math.cos(2 * Math.PI * ph) - 0.022 * w - 0.014 * Math.max(0, v - 1.5), lat: side * 0.026 * w * Math.sin(Math.PI * fr), swing: side * Math.cos(Math.PI * fr) * w,
+        x: get(X, t), y: get(Y, t), z: get(Z, t), yaw, v, w, phase: ph, hips: hips + rest * 0.045 * Math.sin(sway * t + ph1 - 0.6) + side * 0.09 * w * Math.cos(Math.PI * fr) * -(0.4 + 0.6 * Math.abs(vx * c + vz * s) / Math.max(0.2, hyp(vx, vz))),
+        lean: clamp(0.05 * w + 0.045 * (vx * c + vz * s) + 0.016 * (ax * c + az * s), -0.07, 0.27), roll: clamp(0.02 * (vz * c - vx * s) + 0.012 * (az * c - ax * s), -0.12, 0.12) + rest * 0.018 * sw,
+        head: clamp(mean(A, t, 0.1, 0.3) - yaw, -0.6, 0.6) + rest * 0.055 * sc, bob: -0.016 * w * Math.cos(2 * Math.PI * ph) - 0.022 * w - 0.014 * Math.max(0, v - 1.5), lat: side * 0.026 * w * Math.sin(Math.PI * fr) + rest * 0.016 * sw, swing: side * Math.cos(Math.PI * fr) * w,
         feet: [foot(0, ph, v), foot(1, ph, v)],
       };
     }
