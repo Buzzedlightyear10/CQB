@@ -16,20 +16,32 @@
   }
 
   // Where an upper floor sits over the one below: try the corners and the middle, keep the place where most walls stand on walls.
-  function lineUp(low, up) {
+  // extra: other places worth trying, such as where the two drawings of one staircase meet.
+  function lineUp(low, up, extra = []) {
     const A = boxOf(low), B = boxOf(up), C = []; for (const [i, j] of [[0.5, 0.5], [0, 0], [1, 0], [0, 1], [1, 1], [0.5, 0], [0.5, 1], [0, 0.5], [1, 0.5]]) C.push([A.x0 + (A.x1 - A.x0) * i - B.x0 - (B.x1 - B.x0) * i, A.z0 + (A.z1 - A.z0) * j - B.z0 - (B.z1 - B.z0) * j]);
     const score = ([dx, dz]) => { let n = 0; for (const u of up) { const L = hyp(u.b[0] - u.a[0], u.b[1] - u.a[1]), k = Math.ceil(L / 0.4); for (let i = 0; i <= k; i++) { const x = u.a[0] + (u.b[0] - u.a[0]) * i / k + dx, z = u.a[1] + (u.b[1] - u.a[1]) * i / k + dz; let d = 1; for (const w of low) { const vx = w.b[0] - w.a[0], vz = w.b[1] - w.a[1], l = hyp(vx, vz), c = Math.abs((u.b[0] - u.a[0]) * vx + (u.b[1] - u.a[1]) * vz) / (L * l); if (c < 0.95) continue; const t = clamp(((x - w.a[0]) * vx + (z - w.a[1]) * vz) / (l * l), 0, 1); d = Math.min(d, hyp(x - w.a[0] - vx * t, z - w.a[1] - vz * t)); } n += Math.max(0, 0.3 - d) / 0.3 * L / (k + 1); } } return n; };
-    let best = C[0], bs = score(C[0]) + 1e-6; for (const c of C.slice(1)) { const s = score(c); if (s > bs) { bs = s; best = c; } } return best;
+    let best = C[0], bs = score(C[0]) + 1e-6; for (const c of C.slice(1)) { const s = score(c); if (s > bs) { bs = s; best = c; } } for (const c of extra) { const s = score(c) * 1.15; if (s > bs) { bs = s; best = c; } }
+    // then slide it, one direction at a time, to put long walls exactly over long walls
+    const len = w => hyp(w.b[0] - w.a[0], w.b[1] - w.a[1]), long = (L, j) => L.filter(w => Math.abs(w.b[j] - w.a[j]) < 0.1 && len(w) > 1).sort((p, q) => len(q) - len(p)).slice(0, 9).map(w => (w.a[j] + w.b[j]) / 2);
+    for (let r = 0; r < 2; r++) for (const j of [0, 1]) for (const a of long(low, j)) for (const b of long(up, j)) { const c = best.slice(); c[j] = a - b; if (Math.abs(c[j] - best[j]) > 3 || Math.abs(c[j] - best[j]) < 0.01) continue; const s = score(c); if (s > bs + 0.05) { bs = s; best = c; } } return best;
+  }
+
+  // the part of a wall that would stand in a stairwell is left out: pieces either side stay
+  function clear(w, s) {
+    const e = 0.12, t = 0.75, r = { x0: s.x0 + e - (s.up === 'w' ? t : 0), x1: s.x1 - e + (s.up === 'e' ? t : 0), z0: s.z0 + e - (s.up === 'n' ? t : 0), z1: s.z1 - e + (s.up === 's' ? t : 0) }, d = [w.b[0] - w.a[0], w.b[1] - w.a[1]], L = hyp(...d); let lo = 0, hi = 1;
+    for (const [o, v, a, b] of [[w.a[0], d[0], r.x0, r.x1], [w.a[1], d[1], r.z0, r.z1]]) { if (Math.abs(v) < 1e-9) { if (o <= a || o >= b) return [w]; continue; } const p = (a - o) / v, q = (b - o) / v; lo = Math.max(lo, Math.min(p, q)); hi = Math.min(hi, Math.max(p, q)); } if ((hi - lo) * L < 0.05) return [w];
+    return [[0, lo * L], [hi * L, L]].filter(([p, q]) => q - p > 0.1).map(([p, q]) => ({ a: [w.a[0] + d[0] * p / L, w.a[1] + d[1] * p / L], b: [w.a[0] + d[0] * q / L, w.a[1] + d[1] * q / L], ops: w.ops.map(o => ({ ...o, s: Math.max(o.s, p) - p, e: Math.min(o.e, q) - p })).filter(o => o.e - o.s > 0.3) }));
   }
 
   function world(map) {
     const H = clamp(+map.wallH || 2.4, 2.1, 8), fh = H + SLAB, W = { H, fh, floors: [], blocks: [], doors: [], stairs: [], slabs: [], th: [] };
     map.floors.forEach((f, i) => {
-      const walls = metres(f), th = f.th ? clamp(f.th / f.ppm, 0.1, 0.35) : 0.15; let d; if (!i) { const b = boxOf(walls); d = [-(b.x0 + b.x1) / 2, -(b.z0 + b.z1) / 2]; } else d = walls.length && W.floors[i - 1].walls.length ? lineUp(W.floors[i - 1].walls, walls) : [W.floors[i - 1].dx, W.floors[i - 1].dz];
+      const walls = metres(f), th = f.th ? clamp(f.th / f.ppm, 0.1, 0.35) : 0.15; let d; if (!i) { const b = boxOf(walls); d = [-(b.x0 + b.x1) / 2, -(b.z0 + b.z1) / 2]; } else d = walls.length && W.floors[i - 1].walls.length ? lineUp(W.floors[i - 1].walls, walls, W.stairs.filter(s => s.lv === i - 1).flatMap(s => (f.stairs || []).filter(q => q.dn && (q.w > q.h) === (s.up === 'e' || s.up === 'w')).flatMap(q => [[s.x0 - q.x / f.ppm, s.z0 - q.y / f.ppm], [s.x1 - (q.x + q.w) / f.ppm, s.z1 - (q.y + q.h) / f.ppm]]))) : [W.floors[i - 1].dx, W.floors[i - 1].dz];
       for (const w of walls) for (const e of ['a', 'b']) w[e] = [w[e][0] + d[0], w[e][1] + d[1]];
       W.floors.push({ walls, th, dx: d[0], dz: d[1], y: i * fh });
       if (i < map.floors.length - 1) for (const s of f.stairs || []) { if (s.dn) continue; /* leads down: the floor below has the same flight */ const q = { x0: s.x / f.ppm + d[0], x1: (s.x + s.w) / f.ppm + d[0], z0: s.y / f.ppm + d[1], z1: (s.y + s.h) / f.ppm + d[1], up: s.up || 'n', y0: i * fh, y1: (i + 1) * fh, lv: i }; if (q.x1 - q.x0 > 0.3 && q.z1 - q.z0 > 0.3) W.stairs.push(q); }
     });
+    for (const s of W.stairs) { const f = W.floors[s.lv + 1], O = boxOf(f.walls), rim = w => ['a', 'b'].every(e => Math.abs(w[e][0] - O.x0) < 0.3) || ['a', 'b'].every(e => Math.abs(w[e][0] - O.x1) < 0.3) || ['a', 'b'].every(e => Math.abs(w[e][1] - O.z0) < 0.3) || ['a', 'b'].every(e => Math.abs(w[e][1] - O.z1) < 0.3); f.walls = f.walls.flatMap(w => rim(w) ? [w] : clear(w, s)); }
     W.box = boxOf(W.floors.flatMap(f => f.walls)); const B = W.box; W.edge = { x0: B.x0 - YARD, x1: B.x1 + YARD, z0: B.z0 - YARD, z1: B.z1 + YARD };
     grid(W);
     // each wall, and the slightly wider band that hides the edge of the slab above it
