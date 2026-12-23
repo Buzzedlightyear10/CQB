@@ -26,7 +26,7 @@
       const walls = metres(f), th = f.th ? clamp(f.th / f.ppm, 0.1, 0.35) : 0.15; let d; if (!i) { const b = boxOf(walls); d = [-(b.x0 + b.x1) / 2, -(b.z0 + b.z1) / 2]; } else d = walls.length && W.floors[i - 1].walls.length ? lineUp(W.floors[i - 1].walls, walls) : [W.floors[i - 1].dx, W.floors[i - 1].dz];
       for (const w of walls) for (const e of ['a', 'b']) w[e] = [w[e][0] + d[0], w[e][1] + d[1]];
       W.floors.push({ walls, th, dx: d[0], dz: d[1], y: i * fh });
-      if (i < map.floors.length - 1) for (const s of f.stairs || []) { const q = { x0: s.x / f.ppm + d[0], x1: (s.x + s.w) / f.ppm + d[0], z0: s.y / f.ppm + d[1], z1: (s.y + s.h) / f.ppm + d[1], up: s.up || 'n', y0: i * fh, y1: (i + 1) * fh, lv: i }; if (q.x1 - q.x0 > 0.3 && q.z1 - q.z0 > 0.3) W.stairs.push(q); }
+      if (i < map.floors.length - 1) for (const s of f.stairs || []) { if (s.dn) continue; /* leads down: the floor below has the same flight */ const q = { x0: s.x / f.ppm + d[0], x1: (s.x + s.w) / f.ppm + d[0], z0: s.y / f.ppm + d[1], z1: (s.y + s.h) / f.ppm + d[1], up: s.up || 'n', y0: i * fh, y1: (i + 1) * fh, lv: i }; if (q.x1 - q.x0 > 0.3 && q.z1 - q.z0 > 0.3) W.stairs.push(q); }
     });
     W.box = boxOf(W.floors.flatMap(f => f.walls)); const B = W.box; W.edge = { x0: B.x0 - YARD, x1: B.x1 + YARD, z0: B.z0 - YARD, z1: B.z1 + YARD };
     grid(W);

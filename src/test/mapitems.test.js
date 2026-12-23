@@ -16,3 +16,8 @@ test('furniture stops the player and stands on its own floor', () => {
   const W = G.world({ wallH: 2.4, floors: [f] }); assert.equal(W.items.length, 1); const q = W.items[0], p = { x: q.x, z: q.z + 1.6, y: 0 }; G.move(W, p, 0, -3); assert.ok(p.z > q.z + q.d / 2 + 0.2, `${p.z}`);
 });
 test('a sketch without furniture keeps every wall', () => { const h = house('sketch', { extras: false }), { got, walls } = found(h); assert.equal(walls.length, got.walls.length); });
+test('finds a flight of stairs by its treads and which way it climbs', () => {
+  const h = house('solid', { extras: false }), s = h.sheet; for (let i = 0; i <= 10; i++) { const a = h.X([7, 5.6 + i * 0.25]), b = h.X([8, 5.6 + i * 0.25]); s.line(a[0], a[1], b[0], b[1], 1.5, [60, 60, 60]); }
+  const got = R.read(s), c = h.X([7.5, 8.4]), o = { ...got, ppm: h.ppm, width: s.width, height: s.height, words: [{ text: 'UP', x0: c[0] - 8, x1: c[0] + 8, y0: c[1] - 6, y1: c[1] + 6 }] }, L = R.stairs(o); assert.equal(L.length, 1, JSON.stringify(L)); assert.ok(Math.abs(L[0].h - 2.5 * h.ppm) < 0.3 * h.ppm && Math.abs(L[0].w - h.ppm) < 0.2 * h.ppm); assert.equal(L[0].up, 'n'); assert.deepEqual(R.furnish({ ...o, stairs: L }).items, []);
+  for (const k of ['solid', 'double', 'blue', 'sketch']) { const q = house(k); assert.deepEqual(R.stairs({ ...R.read(q.sheet), ppm: q.ppm, width: q.sheet.width, height: q.sheet.height }), [], k); }
+});
