@@ -191,6 +191,20 @@
     const i = document.createElement('i'); i.dataset.s = src; i.style.backgroundImage = `url(${src})`; if (String(n) === '10') i.className = 'tall'; pgbg.append(i); void i.offsetWidth; i.classList.add('on');
   }
 
+  // ---- the guide: once, for someone who has not used the app before (guide.js) ----
+  const GUIDED = 'cqb-guide-v1';
+  function guide(again) {
+    audio.pause(); homeY = 0;
+    window.Guide.start({ again,
+      hold: on => { app.inert = bar.inert = on; const s = document.querySelector('.skip'); if (s) s.inert = on; },
+      done: stay => { try { localStorage.setItem(GUIDED, '1'); } catch (e) { } homeY = 0; if (stay) return; if ((location.hash || '#/') !== '#/') location.hash = '#/'; else { window.scrollTo(0, 0); const h = $('.mm h1', app); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } } } });
+  }
+  function firstTime() {
+    let seen = true; try { seen = !!localStorage.getItem(GUIDED); } catch (e) { } // storage blocked: it could never be remembered, so do not start it
+    if (seen || window.Guide.on || app.dataset.view !== 'home' || !document.getElementById('cover').hidden || prog.last || Object.keys(prog.done).length || Object.keys(prog.tests || {}).length) return;
+    guide();
+  }
+
   // ---- the bar: pages, lessons done, search, and a menu on phones ----
   const bar = document.getElementById('bar'), mn = document.getElementById('mn');
   const count = () => { const n = ALL.filter(l => prog.done[l.id]).length; document.getElementById('tot').innerHTML = `<b>${n}</b> of ${ALL.length} lessons`; };
@@ -211,7 +225,7 @@
     if (seen || location.hash.replace(/^#\/?/, '')) return;
     cv.hidden = false; const go = cv.querySelector('.go'); setTimeout(() => go.focus(), 50);
     app.inert = bar.inert = true; // nothing behind the cover can be reached until it is opened
-    const close = () => { app.inert = bar.inert = false; try { sessionStorage.setItem('cqb-cover', '1'); } catch (e) { } cv.classList.add('out'); setTimeout(() => { cv.hidden = true; }, 470); };
+    const close = () => { app.inert = bar.inert = false; try { sessionStorage.setItem('cqb-cover', '1'); } catch (e) { } setTimeout(firstTime, 480); cv.classList.add('out'); setTimeout(() => { cv.hidden = true; }, 470); };
     go.onclick = close; cv.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
   })();
   function stop3D() { try { window.CQB3D && window.CQB3D.unmount(); } catch (e) { } }
@@ -543,7 +557,7 @@
         <p>Built from open-source doctrine, published after-action studies and the case studies in the reference section. It teaches general principles used by special operations units worldwide. Where your unit's procedures differ, your unit's procedures win.</p>
         <p>Every live-fire serial runs under qualified range staff. Breaching with explosives is covered at awareness level only and is taught hands-on by qualified breachers.</p>
         <p>Progress is saved on this device only. Nothing leaves it.</p>
-        <div class="row"><button class="btn" id="intro">Play the introduction</button><button class="btn" id="reset">Clear my progress</button></div>
+        <div class="row"><button class="btn" id="intro">Play the introduction</button><button class="btn" id="guide">Show the guide</button><button class="btn" id="reset">Clear my progress</button></div>
       </section>
     </footer>`;
     const go = mainMenu($('.mm', app)), said = $('.prog .say', app), rest = said.textContent;
@@ -565,7 +579,9 @@
       audio.onended = () => btn.textContent = 'Play the introduction';
     };
     $('#reset').onclick = (e) => { const b = e.currentTarget; if (b.dataset.arm) { prog = { done: {}, tests: {}, last: null }; save(); route(); } else { b.dataset.arm = '1'; const old = b.textContent; b.textContent = 'Tap again to clear progress'; setTimeout(() => { if (document.body.contains(b)) { delete b.dataset.arm; b.textContent = old; } }, 3000); } };
+    $('#guide').onclick = () => guide(true);
     if (homeY) window.scrollTo(0, homeY);
+    setTimeout(firstTime, 0);
   }
   // "/" opens search from any page with the bar; the arrow keys work the main menu.
   document.addEventListener('keydown', e => {
@@ -610,7 +626,7 @@
     const L = groupOf(lesson), li = L.indexOf(lesson);
     let si = 0, playing = false, captions = true, answered = {}, explore = false;
     try { explore = sessionStorage.getItem('cqb-explore') === '1'; } catch (e) { }
-    prog.last = id; save(); setPhase(lesson.phase);
+    if (!window.Guide.on) { prog.last = id; save(); setPhase(lesson.phase); } // the guide only shows the page
     const nextAny = ALL[ALL.indexOf(lesson) + 1];
     let narrSrc = null, tStart = 0, tDur = 1, heldF = 0;
     const clipDur = () => { if (audio.duration && isFinite(audio.duration)) return audio.duration; const s = lesson.scenes[si]; return (narr === 'hi' && audio.dataset.k && audio.dataset.k.startsWith('hi:') ? s.durH : s.dur) || null; };
@@ -925,7 +941,7 @@
     show(0, false);
     // Start straight away: arriving here was a tap, so the browser allows sound.
     const player = $('.player', app);
-    setTimeout(() => { if (player.isConnected && !playing) play(); }, 150); // not if the reader has already moved on
+    setTimeout(() => { if (player.isConnected && !playing && !window.Guide.on) play(); }, 150); // not if the reader has already moved on, or the guide is showing the page
   }
 
   // Swipe left or right on the picture or captions to change scene. Attached once: adding it for every lesson made

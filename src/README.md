@@ -19,6 +19,7 @@ Everything needed to rebuild the course at https://buzzedlightyear10.github.io/C
 | `app.js`, `template.html` | The app: pages, player, narration sync, Film view, offline saving |
 | `theme.css` | The look: black, white and one full-screen picture at a time. White fill means chosen, green means passed or done. One layout for computers, one for a phone held upright and one for a phone held sideways. Loaded after the base styles in `template.html` |
 | `scroll.js` | The home page's scroll scenes (the live 3D night drill and the floor plan that rises), and keeping your place when the phone is turned |
+| `guide.js` | The guide a first-time user gets: steps, wording and the card that sits beside what is lit up. `app.js` decides who sees it (no saved progress and not seen before); "Show the guide" at the bottom of the home page replays it. When a page changes, check that its step still points at something |
 | `pic/` | The pictures: `<phase>.webp` fills the screen, `t<phase>.webp` is its tile on the phase strip, `e` is the case studies, `cover` the opening screen. Copied to `p/` in the site |
 | `diagrams.js` | 2D animated diagrams (plans, flows, cards, matrices, timing charts) |
 | `three3d.js`, `vendor/` | Live 3D view (three.js). The night view is white phosphor (`WP`). `opts.stage` turns it into the full-screen scroll scene |
