@@ -616,6 +616,8 @@ body:has(>.gd) #app{padding-bottom:60vh} /* so that a short page can still be mo
 @media(prefers-reduced-motion:reduce){.sc,.rise{height:auto}*,*::before,*::after{animation:none!important}.sc-t.on{transform:none}}
 @media(forced-colors:active){.btn,.chip,.lb,.ctl,.fsb,.opt,.dialog,.tiles [aria-selected=true],.lr.now{border:1px solid}.lr.now{forced-color-adjust:none}}
 @media print{#bar,#pgbg{display:none!important}body{background:#fff}#app{padding:0!important}.kit,.annexv{padding:0}.kit .sub,.annexv .sub,.reft th,.reft td,.klist label,.ksum b,.refg h2,.ptitle,.kit h1,.ksec h3{color:#000}.klist input{border-color:#000}}
+/* the message box can be closed */
+#snd{display:flex;align-items:flex-start;gap:12px;text-align:left}#snd[hidden]{display:none}#snd>span{flex:1}#snd .x{flex:none;background:none;border:0;color:inherit;font:inherit;font-size:22px;line-height:1;padding:0 2px;margin:-3px -6px 0 0;min-width:32px;min-height:32px;cursor:pointer}
 
 /* ---- Build a map: list, upload, check and fix ---- */
 .mb .fine{color:var(--muted);font-size:14.5px;margin:14px 0 0;max-width:62ch}
@@ -8829,11 +8831,15 @@ D.bars = (t, S) => {
       u.onend = onend; speechSynthesis.speak(u); return true;
     } catch (e) { return false; }
   }
+  // A message the user closed stays closed for this visit, though every scene would raise it again.
+  const shut = new Set(); try { JSON.parse(sessionStorage.getItem('cqb-shut') || '[]').forEach(m => shut.add(m)); } catch (e) { }
   function notice(msg) {
-    let n = document.getElementById('snd'); if (!n) { n = document.createElement('div'); n.id = 'snd'; n.setAttribute('role', 'status'); document.body.appendChild(n); }
+    let n = document.getElementById('snd'); if (!n) { n = document.createElement('div'); n.id = 'snd'; n.setAttribute('role', 'status'); n.innerHTML = '<span></span><button type="button" class="x" aria-label="Close this message">\u00d7</button>'; document.body.appendChild(n);
+      n.lastChild.onclick = () => { const m = n.firstChild.textContent; shut.add(m); try { sessionStorage.setItem('cqb-shut', JSON.stringify([...shut])); } catch (e) { } notice(''); }; }
+    if (msg && shut.has(msg)) msg = '';
     // In a lesson on a phone the message docks above the controls, and the page leaves room for it.
     const dock = !!msg && !!$('.player', app); n.classList.toggle('dock', dock); if (dock) n.style.setProperty('--deck', $('.controls', app).offsetHeight + 'px'); document.body.classList.toggle('noticed', dock);
-    n.textContent = msg; n.hidden = !msg;
+    n.firstChild.textContent = msg; n.hidden = !msg;
   }
   // Tell screen readers something that is only shown, without moving focus.
   const say = msg => { const s = document.getElementById('say'); if (s) s.textContent = msg; };
