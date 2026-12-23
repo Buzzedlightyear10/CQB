@@ -341,3 +341,5 @@ body:has(>.gd) #app{padding-bottom:60vh} /* so that a short page can still be mo
 @media(prefers-reduced-motion:reduce){.sc,.rise{height:auto}*,*::before,*::after{animation:none!important}.sc-t.on{transform:none}}
 @media(forced-colors:active){.btn,.chip,.lb,.ctl,.fsb,.opt,.dialog,.tiles [aria-selected=true],.lr.now{border:1px solid}.lr.now{forced-color-adjust:none}}
 @media print{#bar,#pgbg{display:none!important}body{background:#fff}#app{padding:0!important}.kit,.annexv{padding:0}.kit .sub,.annexv .sub,.reft th,.reft td,.klist label,.ksum b,.refg h2,.ptitle,.kit h1,.ksec h3{color:#000}.klist input{border-color:#000}}
+/* the message box can be closed */
+#snd{display:flex;align-items:flex-start;gap:12px;text-align:left}#snd[hidden]{display:none}#snd>span{flex:1}#snd .x{flex:none;background:none;border:0;color:inherit;font:inherit;font-size:22px;line-height:1;padding:0 2px;margin:-3px -6px 0 0;min-width:32px;min-height:32px;cursor:pointer}

@@ -125,11 +125,15 @@
       u.onend = onend; speechSynthesis.speak(u); return true;
     } catch (e) { return false; }
   }
+  // A message the user closed stays closed for this visit, though every scene would raise it again.
+  const shut = new Set(); try { JSON.parse(sessionStorage.getItem('cqb-shut') || '[]').forEach(m => shut.add(m)); } catch (e) { }
   function notice(msg) {
-    let n = document.getElementById('snd'); if (!n) { n = document.createElement('div'); n.id = 'snd'; n.setAttribute('role', 'status'); document.body.appendChild(n); }
+    let n = document.getElementById('snd'); if (!n) { n = document.createElement('div'); n.id = 'snd'; n.setAttribute('role', 'status'); n.innerHTML = '<span></span><button type="button" class="x" aria-label="Close this message">\u00d7</button>'; document.body.appendChild(n);
+      n.lastChild.onclick = () => { const m = n.firstChild.textContent; shut.add(m); try { sessionStorage.setItem('cqb-shut', JSON.stringify([...shut])); } catch (e) { } notice(''); }; }
+    if (msg && shut.has(msg)) msg = '';
     // In a lesson on a phone the message docks above the controls, and the page leaves room for it.
     const dock = !!msg && !!$('.player', app); n.classList.toggle('dock', dock); if (dock) n.style.setProperty('--deck', $('.controls', app).offsetHeight + 'px'); document.body.classList.toggle('noticed', dock);
-    n.textContent = msg; n.hidden = !msg;
+    n.firstChild.textContent = msg; n.hidden = !msg;
   }
   // Tell screen readers something that is only shown, without moving focus.
   const say = msg => { const s = document.getElementById('say'); if (s) s.textContent = msg; };
