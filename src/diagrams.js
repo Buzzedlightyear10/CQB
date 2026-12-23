@@ -175,6 +175,22 @@ function bubble(x, y, s, col = K.blue, show = 1) {
     `<path d="M${x - 5},${y - 5.5} L${x},${y + 1} L${x + 5},${y - 5.5}" fill="#22343A" stroke="${col}" stroke-width="1.4"/>` +
     `<text x="${x + 5}" y="${y - 12}" text-anchor="middle" class="dl b" fill="${K.ink}">${esc(s)}</text></g>`;
 }
+// Where a speech bubble goes: where the scene asked unless someone would be under it, then the nearest clear spot on the plan.
+// Worked out once for each bubble, over the whole time it shows, so it never jumps while being read.
+const spots = new WeakMap();
+function spot(S, b) {
+  let at = spots.get(b); if (at) return at;
+  const w = b[4].length * 7 + 22, who = [];
+  for (let t = b[0]; t <= b[1]; t += 0.1) for (const a of S.actors || []) if (a.p && !a.heli && !within(t, a.hide) && !within(t, a.unseen) && !(a.from !== undefined && t < a.from)) who.push(kf(a.p, t));
+  // 18 px: a figure's body and its number badge
+  const under = ([x, y]) => who.filter(q => q[0] > x - w / 2 - 18 && q[0] < x + w / 2 + 18 && q[1] > y - 45 && q[1] < y + 13).length;
+  const tries = [];
+  for (const dy of [0, -24, -48, -72, -96, 44, 68, 92, 116, 140, 164, 188]) for (const dx of [0, -60, 60, -120, 120, -180, 180, -240, 240]) tries.push([clamp(b[2] + dx, w / 2 + 4, 476 - w / 2), clamp(b[3] + dy, 28, 296), Math.hypot(dx, dy * 1.6)]);
+  tries.sort((p, q) => p[2] - q[2]);
+  let fewest = Infinity;
+  for (const c of tries) { const n = under(c); if (n < fewest) { fewest = n; at = [c[0], c[1]]; } if (!n) break; }
+  spots.set(b, at); return at;
+}
 // How a card's text breaks into lines, and the height it needs. `small` is the tighter setting for crowded scenes,
 // where a one or two letter title (a grade, say) also moves beside the text instead of sitting above it.
 function cardText(w, title, body, num, small) {
@@ -796,7 +812,7 @@ D.plan = (t0, S) => {
     if (l[0] !== null && (t < l[0] || t >= l[1])) continue;
     s += txt(l[2], l[3], l[4], l[7] || 'dl b', l[6] || 'middle', col(l[5] || 'i'));
   }
-  for (const b of S.bubbles || []) if (t >= b[0] && t < b[1]) s += bubble(b[2], b[3], b[4], col(b[5] || 'b'));
+  for (const b of S.bubbles || []) if (t >= b[0] && t < b[1]) s += bubble(...spot(S, b), b[4], col(b[5] || 'b'));
   if (S.caps) { const c = S.caps.find(c => t >= c[0] && t < c[1]); s += `<rect x="-2" y="300" width="484" height="30" fill="#1B2A2E"/><line x1="-2" y1="300.5" x2="482" y2="300.5" stroke="#C9D3CC" stroke-opacity=".16"/>`; if (c) { const fs = Math.min(14, 464 / (c[2].length * 0.55)).toFixed(1); s += `<text x="240" y="${(315 + fs * 0.35).toFixed(1)}" text-anchor="middle" class="dl b" style="font-size:${fs}px" fill="${K.ink}">${esc(c[2])}</text>`; } }
   if (S.scale) s += scale(16, 288);
   return s;
