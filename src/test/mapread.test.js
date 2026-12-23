@@ -20,7 +20,7 @@ function checkOps(got, truth, size, kinds = 'dw') {
     assert.ok(hit, `no opening at ${p.map(Math.round)}: ${JSON.stringify(got.walls.map(w => [w.a.map(Math.round), w.b.map(Math.round), w.ops]))}`); assert.equal(hit.q.k, o.k, `kind at ${p.map(Math.round)}`);
     assert.ok(Math.abs((hit.q.e - hit.q.s) - (o.e - o.s)) < size * 0.025, `width at ${p.map(Math.round)}: ${hit.q.e - hit.q.s} for ${o.e - o.s}`);
   }
-  const n = got.walls.flatMap(w => w.ops).filter(o => o.k !== 'g').length, m = truth.flatMap(t => t.ops).length; assert.ok(n <= m + 1, `${n} openings for ${m}`);
+  const n = got.walls.flatMap(w => w.ops).length, m = truth.flatMap(t => t.ops).length; assert.ok(n <= m + 1, `${n} openings for ${m}`);
 }
 for (const style of ['solid', 'double', 'blue', 'sketch']) test(`reads a ${style} plan`, () => {
   const h = house(style), got = R.read(h.sheet); check(got, h.truth, h.sheet.width); checkOps(got, h.truth, h.sheet.width);
