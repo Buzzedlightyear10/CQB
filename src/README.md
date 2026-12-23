@@ -20,6 +20,11 @@ Everything needed to rebuild the course at https://buzzedlightyear10.github.io/C
 | `theme.css` | The look: colours, type, 3D keys and switches, challenge coins, the torch on the home page. Loaded after the base styles in `template.html` |
 | `diagrams.js` | 2D animated diagrams (plans, flows, cards, matrices, timing charts) |
 | `three3d.js`, `vendor/` | Live 3D view (three.js) |
+| `mapread.js` | Build a map: reads a drawing. Paper and lighting, walls, doors, windows, stairs, furniture, measurements and scale; splits a sheet into its drawings; spots side views. Plain JavaScript with no browser parts, so it is tested in Node |
+| `mapgeo.js` | Build a map: turns floors into something to walk in. Stacking, collision, stairs, doors |
+| `mapscene.js` | Build a map: what a photo of the surroundings shows (road, alley, buildings, open ground) and its colours |
+| `mapkit.js`, `vendor/mapkit/` | Build a map: opens pictures and PDFs and reads lettering. pdf.js and Tesseract.js (both Apache 2.0, licences alongside) are copied to `mk/` in the site and only loaded when needed |
+| `mapplay.js`, `mapui.js`, `map.css` | Build a map: the first-person view, and the upload and correction screens |
 | `m3.py` | Multi-storey 3D scenes |
 | `doctrine.py`, `fixes.py`, `wallcheck*.py` | Automatic entry choreography (pie, corners, L) and path fixes |
 | `beats.py`, `callouts.py`, `timing.py` | Keep each animation in step with its narration |
@@ -69,12 +74,23 @@ Then copy the output into the repository root and push:
 
 ```bash
 cp /tmp/site/index.html /tmp/site/sw.js ..
-cp -r /tmp/site/a /tmp/site/f ..
+cp -r /tmp/site/a /tmp/site/f /tmp/site/mk ..
 ```
 
 The build prints a summary. Check that it says `missing en 0` and `missing hi audio 0`. GitHub Pages republishes within a minute or two, and installed copies of the app update the next time they open with a connection.
 
 Test in a browser before publishing, at phone size too. For a local preview, run `python3 -m http.server -d /tmp/site 8000` and open http://localhost:8000.
+
+## Build a map
+
+`#/map` in the app. Drawings and maps stay on the device (IndexedDB); nothing is uploaded. Tests, from the repository root:
+
+```bash
+node --test src/test/*.test.js
+node src/test/map.browser.js /tmp/site
+```
+
+The second drives a built site in Chromium and needs Playwright. All sample drawings are drawn by the tests themselves. Don't add other people's plans or plans of real sites to this repository.
 
 ## Films
 
