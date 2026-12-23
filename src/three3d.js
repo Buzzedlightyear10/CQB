@@ -1101,5 +1101,7 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     cur.renderer.domElement.remove(); cur.cap.remove(); cur.hint.remove(); cur.host.querySelectorAll('.ctl3d,.nvg3d,.stage3d').forEach(n => n.remove()); cur = null; MAT = null; for (const k in MC) MC[k].dispose(); MC = {};
   }
   function has3D(scene) { return !!(scene && (scene.m3 || scene.s3 || (scene.d === 'plan' && scene.s && !scene.s.sec && !scene.s.no3d))); }
-  window.CQB3D = { supported, mount, unmount, has3D };
+  // building blocks shared with the map view (mapplay.js)
+  function freeShared() { for (const k in MC) freeMaps(MC[k]); for (const x of [SKY, AOT, PUFF]) if (x) x.dispose(); MAT = null; for (const k in MC) MC[k].dispose(); MC = {}; }
+  window.CQB3D = { supported, mount, unmount, has3D, kit: { mats, surf, mc, planeM, boxG, Parts, sky, addProps, finisher, freeShared } };
 })();

@@ -195,6 +195,12 @@
 
   // ---------- which marks are walls ----------
   const DIM = 1400;
+  // the ink without its lettering: bold labels are as thick as walls and would be taken for them
+  function unlettered(ink, W, H) {
+    const { rows, lab } = textLines(ink, W, H), off = new Uint8Array(lab.length ? Math.max(...rows.flatMap(r => [...r.ids]), 0) + 1 : 1), of = new Map(); for (const p of parts(ink, W, H).list) if (p) of.set(p.id, p);
+    for (const r of rows) { const L = [...r.ids].map(i => of.get(i)).filter(Boolean); if (L.length < 3 || L.filter(p => p.n > p.w * p.h * 0.88).length > L.length * 0.6) continue; for (const p of L) off[p.id] = 1; } // a row of solid blocks is pillars, not a word
+    const o = ink.slice(); for (let i = 0; i < o.length; i++) if (o[i] && lab[i] < off.length && off[lab[i]]) o[i] = 0; o.pale = ink.pale; o.dark = ink.dark; return o;
+  }
   function wallMask(ink, W, H) {
     const size = Math.max(W, H), st = strokes(ink, W, H), h = new Float32Array(Math.ceil(size * 0.08) + 2); for (let i = 0; i < ink.length; i++) if (ink[i]) { const w = Math.round(st[i]); if (w < h.length) h[w] += 1 / Math.max(1, w); }
     let ht = 0; for (const v of h) ht += v; const hs = h.map((v, i) => v + (h[i + 1] || 0)); let tw = 0; // width of the finest pen line in real use
@@ -259,7 +265,7 @@
   function read(img) {
     const W = img.width, H = img.height, none = { walls: [], th: 0, style: 'none', axis: 0 }; if (W < 40 || H < 40) return none;
     const ink = inkOf(img), size = Math.max(W, H); let cnt = 0; for (const v of ink) cnt += v; if (cnt < size * 0.3 || cnt > W * H * 0.6) return none;
-    const wm = wallMask(ink, W, H), line = wm.style === 'line', mask = wm.mask; let th = Math.max(2, wm.th);
+    const wm = wallMask(unlettered(ink, W, H), W, H), line = wm.style === 'line', mask = wm.mask; let th = Math.max(2, wm.th);
     // lettering and other small marks
     { const { lab, list } = parts(mask, W, H), lim = size * (line ? 0.055 : 0.012); for (let i = 0; i < mask.length; i++) if (mask[i]) { const p = list[lab[i]]; if (Math.max(p.w, p.h) < lim) mask[i] = 0; } }
     const marks = [];

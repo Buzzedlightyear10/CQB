@@ -45,6 +45,8 @@ self.addEventListener('fetch', e => {
   const req = e.request, u = new URL(req.url);
   if (req.method !== 'GET' || u.origin !== location.origin) return;
   if (/\/a\/[eh]\//.test(u.pathname) || /\/f\/[^/]+\.mp4$/.test(u.pathname)) { e.respondWith(audio(e)); return; }
+  // The readers for Build a map never change under the same name; the page saves them in their own store.
+  if (/\/mk\/[^/]+$/.test(u.pathname)) { e.respondWith(caches.open('cqb-mapkit-v1').then(c => c.match(u.href).then(r => r || fetch(req)))); return; }
   if (req.mode === 'navigate') {
     // Only a good copy of the course page replaces the offline one: not an error or login page, or another file.
     const page = /(\/|\/index\.html)$/.test(u.pathname);
