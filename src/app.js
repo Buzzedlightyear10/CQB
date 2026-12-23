@@ -136,7 +136,7 @@
   const land = (el, scroll) => { el.tabIndex = -1; el.focus({ preventScroll: !scroll }); };
   // Skip link: past the page's header to what the page is for. A plain "#main" link would be taken for a route.
   const skip = document.querySelector('.skip');
-  if (skip) skip.onclick = e => { e.preventDefault(); const el = ['.sh', '.ix > h2', '.testv h2', '.result', '.annexv .sub', '.kit .sub'].map(s => $(s, app)).find(Boolean); if (el) land(el, true); };
+  if (skip) skip.onclick = e => { e.preventDefault(); const el = ['.sh', '.ix > h2', '.testv h2', '.result', '.annexv .sub', '.kit .sub', '.mb .sub', '.mb-tools'].map(s => $(s, app)).find(Boolean); if (el) land(el, true); };
 
   // ---- router ----
   const SITE = document.title;
@@ -155,6 +155,7 @@
     if (app.dataset.view === 'home') homeY = window.scrollY;
     app.dataset.view = ''; document.body.classList.remove('home');
     app.dataset.ok = '1';
+    if (window.MapUI) window.MapUI.close();
     stopAudio(); clearDiagrams(); stop3D(); notice(''); say(''); if (skip) skip.inert = false;
     document.body.classList.remove('figmax'); try { if (document.fullscreenElement) document.exitFullscreen().catch(() => { }); } catch (e) { }
     const h = location.hash.replace(/^#\/?/, '');
@@ -165,6 +166,7 @@
     if (a === 'annex' && b) return annexView(b);
     if (a === 'kit') return kitView();
     if (a === 'grade') return gradeView();
+    if (a === 'map' && window.MapUI) return window.MapUI.view(app, b);
     return homeView();
   }
   window.addEventListener('hashchange', route);
@@ -536,6 +538,7 @@
           <div class="row">
             <button class="btn" data-jump=".ix">Course index</button>
             <button class="btn" id="intro">Play the introduction</button>
+            <a class="btn" href="#/map">Build a map</a>
             <a class="btn" href="#/kit">Mission checklist</a>
           </div>
           <div class="hh-prog"><div class="sticks" aria-hidden="true">${BUILT.map(p => `<i class="${passed(p.n) ? 'on' : ''}" style="--p:${doneIn(p) / p.full.length}"></i>`).join('')}</div><p><b>${doneCount}</b> of ${ALL.length} lessons done, <b>${gates}</b> of ${BUILT.length} gates passed</p></div>
@@ -582,6 +585,12 @@
         <div class="row">${HAS_EN ? '<button class="btn" data-save="e">Save English</button>' : ''}${HAS_HI ? '<button class="btn" data-save="h">Save Hindi</button>' : ''}${HAS_EN && HAS_HI ? '<button class="btn" data-save="eh">Save both</button>' : ''}${DATA.filmMB ? `<button class="btn" data-save="f">Save films (${DATA.filmMB} MB)</button>` : ''}</div>
         <div class="kbar"><div class="kprog"><div id="offbar" style="width:0%"></div></div><span id="offtxt">Checking…</span></div>
       </section>` : ''}
+      <section class="card kitcall">
+        ${emblem('overwatch', 'cd-em')}
+        <h2>Build a map</h2>
+        <p class="sub">Upload a blueprint or a hand sketch of any building and walk around it in 3D. The drawing stays on your device.</p>
+        <a class="btn primary" href="#/map">Build a map</a>
+      </section>
       <section class="card kitcall">
         ${emblem('nvg', 'cd-em')}
         <h2>Mission checklist builder</h2>

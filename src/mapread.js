@@ -1,0 +1,529 @@
+// Reads a floor plan: a blueprint, a photo of one or a hand sketch. Pixels in, walls with doors and windows out,
+// then the scale from the measurements written on it. Runs on the device and never touches the page.
+(function (root) {
+  const hyp = Math.hypot, D2R = Math.PI / 180;
+
+  // ---------- ink ----------
+  // Dark on light, whatever the paper colour or the light in the photo. White-on-blue prints are turned round first.
+  function inkOf(img) {
+    const { data, width: W, height: H } = img, n = W * H, g = new Float32Array(n), hist = new Int32Array(256);
+    for (let i = 0, j = 0; i < n; i++, j += 4) { const a = data[j + 3] / 255, v = (data[j] * 0.3 + data[j + 1] * 0.59 + data[j + 2] * 0.11) * a + 255 * (1 - a); g[i] = v; hist[v | 0]++; }
+    const pct = p => { let c = 0; for (let v = 0; v < 256; v++) { c += hist[v]; if (c >= n * p) return v; } return 255; };
+    // which side of the paper colour the drawing is on: compare each pixel with its neighbourhood
+    const bs = Math.max(12, Math.round(Math.max(W, H) / 14)), bw = Math.ceil(W / bs), bh = Math.ceil(H / bs), med = new Float32Array(bw * bh);
+    for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) { const v = []; for (let y = by * bs; y < Math.min(H, by * bs + bs); y += 2) for (let x = bx * bs; x < Math.min(W, bx * bs + bs); x += 2) v.push(g[y * W + x]); v.sort((a, b) => a - b); med[by * bw + bx] = v[v.length >> 1]; }
+    let lo = 0, hi = 0; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const d = g[y * W + x] - med[((y / bs) | 0) * bw + ((x / bs) | 0)]; if (d < -35) lo++; else if (d > 35) hi++; }
+    const dark = pct(0.5) < 140 && hi > lo * 1.2; if (dark) for (let i = 0; i < n; i++) g[i] = 255 - g[i];
+    // paper brightness around each pixel: grow the bright parts until anything as narrow as a wall is gone, then shrink them back. Walls
+    // and lines vanish from it, while a broad shadow, soft or sharp, stays where it is and so is not taken for ink.
+    const q = 4, qw = Math.ceil(W / q), qh = Math.ceil(H / q), sm = new Float32Array(qw * qh), R0 = Math.max(4, Math.round(Math.max(W, H) / 36 / q));
+    for (let y = 0; y < qh; y++) for (let x = 0; x < qw; x++) { let v = 0, k = 0; for (let b = y * q; b < Math.min(H, y * q + q); b++) for (let a = x * q; a < Math.min(W, x * q + q); a++) { v += g[b * W + a]; k++; } sm[y * qw + x] = v / k; }
+    const sweep = (m, r, up) => { for (const [n1, n2, s1, s2] of [[qh, qw, qw, 1], [qw, qh, 1, qw]]) { const L = new Float32Array(n2); for (let i = 0; i < n1; i++) { for (let k = 0; k < n2; k++) L[k] = m[i * s1 + k * s2]; for (let k = 0; k < n2; k++) { let v = L[k]; for (let e = Math.max(0, k - r); e <= Math.min(n2 - 1, k + r); e++) if (up ? L[e] > v : L[e] < v) v = L[e]; m[i * s1 + k * s2] = v; } } } };
+    sweep(sm, R0, true); sweep(sm, R0 + 1, false);
+    const c = new Float32Array(n), ch = new Int32Array(101);
+    for (let y = 0; y < H; y++) { const fy = Math.max(0, Math.min(qh - 1, (y + 0.5) / q - 0.5)), y0 = fy | 0, y1 = Math.min(qh - 1, y0 + 1), ky = fy - y0; for (let x = 0; x < W; x++) { const fx = Math.max(0, Math.min(qw - 1, (x + 0.5) / q - 0.5)), x0 = fx | 0, x1 = Math.min(qw - 1, x0 + 1), kx = fx - x0, b = (sm[y0 * qw + x0] * (1 - kx) + sm[y0 * qw + x1] * kx) * (1 - ky) + (sm[y1 * qw + x0] * (1 - kx) + sm[y1 * qw + x1] * kx) * ky, v = Math.max(0, Math.min(1, 1 - g[y * W + x] / Math.max(12, b))); c[y * W + x] = v; ch[(v * 100) | 0]++; } }
+    // the contrast that best splits ink from paper, kept within sensible limits
+    let sum = 0, tot = 0, best = 0, cut = 25; for (let v = 0; v <= 100; v++) { tot += ch[v]; sum += v * ch[v]; }
+    let wb = 0, sb = 0; for (let v = 0; v <= 100; v++) { wb += ch[v]; sb += v * ch[v]; const wf = tot - wb; if (!wb || !wf) continue; const d = sb / wb - (sum - sb) / wf, z = wb * wf * d * d; if (z > best) { best = z; cut = v; } }
+    cut = Math.max(16, Math.min(45, cut)) / 100; const ink = new Uint8Array(n), pale = new Uint8Array(n), low = Math.max(0.09, cut * 0.4); for (let i = 0; i < n; i++) { ink[i] = c[i] > cut ? 1 : 0; pale[i] = c[i] > low ? 1 : 0; }
+    ink.dark = dark; ink.pale = pale; return ink;
+  }
+
+  // ---------- photos of paper ----------
+  // 3x3 map that takes four points to four others
+  function quad(f, t) {
+    const A = []; for (let i = 0; i < 4; i++) { const [x, y] = f[i], [u, v] = t[i]; A.push([x, y, 1, 0, 0, 0, -u * x, -u * y, u], [0, 0, 0, x, y, 1, -v * x, -v * y, v]); }
+    for (let i = 0; i < 8; i++) { let p = i; for (let r = i + 1; r < 8; r++) if (Math.abs(A[r][i]) > Math.abs(A[p][i])) p = r; [A[i], A[p]] = [A[p], A[i]]; const d = A[i][i] || 1e-9; for (let c = i; c < 9; c++) A[i][c] /= d; for (let r = 0; r < 8; r++) if (r !== i) { const k = A[r][i]; for (let c = i; c < 9; c++) A[r][c] -= k * A[i][c]; } }
+    return [...A.map(r => r[8]), 1];
+  }
+  const invert3 = m => { const [a, b, c, d, e, f, g, h, i] = m, D = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g); return [e * i - f * h, c * h - b * i, b * f - c * e, f * g - d * i, a * i - c * g, c * d - a * f, d * h - e * g, b * g - a * h, a * e - b * d].map(v => v / D); };
+  const apply3 = (m, x, y) => { const w = m[6] * x + m[7] * y + m[8]; return [(m[0] * x + m[1] * y + m[2]) / w, (m[3] * x + m[4] * y + m[5]) / w]; };
+  // A sheet photographed on a table: cut the table away and square the sheet up.
+  function flatten(img) { const a = byTable(img); if (a.squared) return a; const b = byEdges(img); return b || a; }
+  // Any desk, however busy, and with shadows on the paper: look for four long straight edges with lighter paper inside and something else beyond.
+  function byEdges(img) {
+    const { data, width: W, height: H } = img, f = Math.max(1, Math.floor(Math.max(W, H) / 360)), w = Math.floor(W / f), h = Math.floor(H / f); if (w < 60 || h < 60) return null;
+    const px = new Float32Array(w * h * 3), n = f * f; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let r = 0, g = 0, b = 0; for (let j = 0; j < f; j++) for (let i = 0; i < f; i++) { const k = ((y * f + j) * W + x * f + i) * 4; r += data[k]; g += data[k + 1]; b += data[k + 2]; } const i = (y * w + x) * 3; px[i] = (r + g + b) / 3 / n; px[i + 1] = (r - g) / n * 1.6; px[i + 2] = (b - g) / n * 1.6; }
+    const at = (x, y) => { x = Math.round(x); y = Math.round(y); return x < 0 || y < 0 || x >= w || y >= h ? -1 : (y * w + x) * 3; }, gap = (i, j) => hyp(px[i] - px[j], px[i + 1] - px[j + 1], px[i + 2] - px[j + 2]), far = Math.max(8, Math.round(Math.max(w, h) * 0.036));
+    // is there paper on one side of this point and not on the other? (nx, ny) points inwards. Null when the picture ends there.
+    const side = (x, y, nx, ny) => { const a = at(x + nx * 3, y + ny * 3), b = at(x - nx * 3, y - ny * 3), c = at(x - nx * far, y - ny * far), d = at(x - nx * far / 2, y - ny * far / 2), e = at(x + nx * far * 0.7, y + ny * far * 0.7); if (a < 0 || b < 0 || c < 0 || d < 0) return null; return gap(a, b) > 20 && px[a] > px[b] - 6 && gap(a, d) > 16 && gap(a, c) > 16 && (e < 0 || gap(a, e) < 26); }; // the last test: a pale wall line has paper on both sides
+    // straight edges, by voting
+    const NA = 180, D = Math.ceil(hyp(w, h)), acc = new Float32Array(NA * (2 * D + 1)), pts = [], cs = Array.from({ length: NA }, (_, a) => [Math.cos(a * Math.PI / NA), Math.sin(a * Math.PI / NA)]);
+    for (let y = 2; y < h - 2; y++) for (let x = 2; x < w - 2; x++) { const i = (y * w + x) * 3; let bx = 0, by = 0, bm = 0; for (let c = 0; c < 3; c++) { const gx = px[i + 3 + c] - px[i - 3 + c], gy = px[i + w * 3 + c] - px[i - w * 3 + c], m = hyp(gx, gy); if (m > bm) { bm = m; bx = gx / m; by = gy / m; } } if (bm < 16 || (side(x, y, bx, by) !== true && side(x, y, -bx, -by) !== true)) continue; pts.push([x, y, bx, by]); const a0 = Math.round(Math.atan2(by, bx) / Math.PI * NA); for (let q = -8; q <= 8; q++) { const a = ((a0 + q) % NA + NA) % NA; acc[a * (2 * D + 1) + Math.round(x * cs[a][0] + y * cs[a][1]) + D]++; } }
+    const L = [], RW = 2 * D + 1; for (let t = 0; t < 26; t++) { let b = 0, bi = -1; for (let i = 0; i < acc.length; i++) if (acc[i] > b) { b = acc[i]; bi = i; } if (b < Math.min(w, h) * 0.16) break; const a = (bi / RW) | 0, r = bi % RW - D; L.push(fit(a, r)); for (let q = -4; q <= 4; q++) { let a2 = a + q, s = 1; if (a2 < 0) { a2 += NA; s = -1; } if (a2 >= NA) { a2 -= NA; s = -1; } for (let e = -6; e <= 6; e++) { const k = r * s + e + D; if (k >= 0 && k < RW) acc[a2 * RW + k] = 0; } } }
+    // the line through the points that voted for it
+    function fit(a, r) { let [c, s] = cs[a]; for (let k = 0; k < 2; k++) { let N = 0, mx = 0, my = 0; const P = pts.filter(p => Math.abs(p[0] * c + p[1] * s - r) < 2.2 && Math.abs(p[2] * c + p[3] * s) > 0.9); if (P.length < 8) break; for (const p of P) { mx += p[0]; my += p[1]; N++; } mx /= N; my /= N; let xx = 0, xy = 0, yy = 0; for (const p of P) { xx += (p[0] - mx) ** 2; xy += (p[0] - mx) * (p[1] - my); yy += (p[1] - my) ** 2; } const t = Math.atan2(2 * xy, xx - yy) / 2, nx = -Math.sin(t), ny = Math.cos(t), g = nx * c + ny * s < 0 ? -1 : 1; c = nx * g; s = ny * g; r = mx * c + my * s; } return { c, s, r }; }
+    const cross2 = (p, q) => { const d = p.c * q.s - p.s * q.c; return Math.abs(d) < 0.3 ? null : [(p.r * q.s - q.r * p.s) / d, (p.c * q.r - q.c * p.r) / d]; }, turn = (p, q) => Math.abs(p.c * q.c + p.s * q.s);
+    const pairs = []; for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) if (turn(L[i], L[j]) > 0.82) pairs.push([i, j]);
+    let best = null; const mg = Math.max(w, h) * 0.02, inn = p => p && p[0] > -mg && p[1] > -mg && p[0] < w + mg && p[1] < h + mg;
+    for (let u = 0; u < pairs.length; u++) for (let v = u + 1; v < pairs.length; v++) {
+      const [a, b] = pairs[u], [c, d] = pairs[v]; if (turn(L[a], L[c]) > 0.6 || turn(L[b], L[d]) > 0.6) continue; const Q = [cross2(L[a], L[c]), cross2(L[a], L[d]), cross2(L[b], L[d]), cross2(L[b], L[c])]; if (!Q.every(inn)) continue; let ar = 0; for (let i = 0; i < 4; i++) { const p = Q[i], q = Q[(i + 1) % 4]; ar += p[0] * q[1] - q[0] * p[1]; } if (Math.abs(ar) / 2 < w * h * 0.2) continue;
+      const mx = (Q[0][0] + Q[1][0] + Q[2][0] + Q[3][0]) / 4, my = (Q[0][1] + Q[1][1] + Q[2][1] + Q[3][1]) / 4; let lo = 1, sum = 0; for (let i = 0; i < 4 && lo > 0.62; i++) { const p = Q[i], q = Q[(i + 1) % 4], l = hyp(q[0] - p[0], q[1] - p[1]) || 1; let nx = -(q[1] - p[1]) / l, ny = (q[0] - p[0]) / l; if ((mx - p[0]) * nx + (my - p[1]) * ny < 0) { nx = -nx; ny = -ny; } let hit = 0, tot = 0; for (let t = 0.03; t < 0.98; t += 0.02) { const k = side(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, nx, ny); if (k === null) continue; tot++; if (k) hit++; } const z = tot > 12 ? hit / tot : 0; lo = Math.min(lo, z); sum += z; }
+      if (lo > 0.62 && sum > 3.1) { const sc = sum / 4 + Math.abs(ar) / 2 / (w * h) * 0.25; if (!best || sc > best.sc) best = { sc, Q }; }
+    }
+    if (!best) return null; let Q = best.Q; let ar = 0; for (let i = 0; i < 4; i++) { const p = Q[i], q = Q[(i + 1) % 4]; ar += p[0] * q[1] - q[0] * p[1]; } if (ar < 0) Q = Q.reverse(); // clockwise from the top left
+    let s0 = 0; for (let i = 1; i < 4; i++) if (Q[i][0] + Q[i][1] < Q[s0][0] + Q[s0][1]) s0 = i; Q = [0, 1, 2, 3].map(i => Q[(i + s0) % 4]); return square(img, Q.map(p => [(p[0] + 0.5) * f, (p[1] + 0.5) * f]), 0.009);
+  }
+  // the four-cornered area S, drawn out as a flat sheet, trimmed a little all round
+  function square(img, S, trim) {
+    const { data, width: W, height: H } = img, D = (p, q) => hyp(p[0] - q[0], p[1] - q[1]), OW = Math.round((D(S[0], S[1]) + D(S[3], S[2])) / 2), OH = Math.round((D(S[0], S[3]) + D(S[1], S[2])) / 2), g = -Math.max(OW, OH) * trim, M = quad([[g, g], [OW - g, g], [OW - g, OH - g], [g, OH - g]], S), o = new Uint8ClampedArray(OW * OH * 4);
+    for (let y = 0; y < OH; y++) for (let x = 0; x < OW; x++) { const [u, v] = apply3(M, x, y), x0 = Math.max(0, Math.min(W - 2, Math.floor(u))), y0 = Math.max(0, Math.min(H - 2, Math.floor(v))), a = Math.max(0, Math.min(1, u - x0)), b = Math.max(0, Math.min(1, v - y0)), i = (y0 * W + x0) * 4, j = (y * OW + x) * 4; for (let k = 0; k < 3; k++) o[j + k] = (data[i + k] * (1 - a) + data[i + 4 + k] * a) * (1 - b) + (data[i + W * 4 + k] * (1 - a) + data[i + W * 4 + 4 + k] * a) * b; o[j + 3] = 255; }
+    return { img: { data: o, width: OW, height: OH }, changed: true, squared: true };
+  }
+  function byTable(img) {
+    const { data, width: W, height: H } = img, f = Math.max(1, Math.floor(Math.max(W, H) / 360)), w = Math.floor(W / f), h = Math.floor(H / f), same = { img, changed: false }; if (w < 40 || h < 40) return same;
+    const px = new Float32Array(w * h * 3); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let r = 0, g = 0, b = 0; for (let j = 0; j < f; j++) for (let i = 0; i < f; i++) { const k = ((y * f + j) * W + x * f + i) * 4; r += data[k]; g += data[k + 1]; b += data[k + 2]; } const n = f * f, L = (r + g + b) / 3 / n, i = (y * w + x) * 3; px[i] = L; px[i + 1] = (r - g) / n * 1.6; px[i + 2] = (b - g) / n * 1.6; }
+    // Areas of even colour. Light falls off slowly across a photo, but the edge of the sheet is a sudden step wherever you cross it.
+    const bl = new Float32Array(px.length); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let c = 0; c < 3; c++) { let v = 0, n = 0; for (let b = Math.max(0, y - 1); b <= Math.min(h - 1, y + 1); b++) for (let a = Math.max(0, x - 1); a <= Math.min(w - 1, x + 1); a++) { v += px[(b * w + a) * 3 + c]; n++; } bl[(y * w + x) * 3 + c] = v / n; }
+    const gap = (i, j) => hyp(bl[i * 3] - bl[j * 3], bl[i * 3 + 1] - bl[j * 3 + 1], bl[i * 3 + 2] - bl[j * 3 + 2]), lab0 = new Int32Array(w * h), cnt = [0], st = new Int32Array(w * h), wallp = new Uint8Array(w * h);
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; if (gap(i - 1, i + 1) > 13 || gap(i - w, i + w) > 13) wallp[i] = 1; } // a step: areas stop here, so they can't creep up a slanting edge
+    for (let s = 0; s < lab0.length; s++) { if (lab0[s] || wallp[s]) continue; const id = cnt.length; let k = 0, n = 0; st[k++] = s; lab0[s] = id; while (k) { const i = st[--k], x = i % w; n++; for (const [d, ok] of [[1, x < w - 1], [-1, x > 0], [w, i + w < w * h], [-w, i >= w]]) if (ok && !lab0[i + d] && !wallp[i + d] && gap(i, i + d) < 9) { lab0[i + d] = id; st[k++] = i + d; } } cnt.push(n); }
+    // The table: an area on the rim with something of another colour beyond its edge. Past a plain wall line there is only more of the same paper.
+    const rim = []; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (!x || !y || x === w - 1 || y === h - 1) rim.push(y * w + x);
+    const step = Math.max(4, Math.round(Math.max(w, h) * 0.036)), tb = new Uint8Array(w * h), rims = new Map(); for (const i of rim) rims.set(lab0[i], (rims.get(lab0[i]) || 0) + 1); let n = 0;
+    for (const [id, r] of rims) {
+      if (cnt[id] < w * h * 0.006) continue; let dif = 0, tot = 0; for (let y = 2; y < h - 2; y++) for (let x = 2; x < w - 2; x++) { const i = y * w + x; if (lab0[i] !== id) continue; for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { if (lab0[i + a + b * w] === id) continue; const X = x + a * step, Y = y + b * step, u = x - a, v = y - b; if (X < 0 || Y < 0 || X >= w || Y >= h) continue; tot++; if (lab0[Y * w + X] !== id && gap(v * w + u, Y * w + X) > 24) dif++; } }
+      if (tot > (w + h) * 0.1 && dif / tot > 0.7 && r > rim.length * 0.03) for (let i = 0; i < tb.length; i++) if (lab0[i] === id) { tb[i] = 1; n++; }
+    }
+    { const deep = dist(tb, w, h, 0); let t = 0; for (const v of deep) t = Math.max(t, v); if (t < Math.max(w, h) * 0.026) return same; } // a dark wall right at the edge of the picture, not a table
+    if (n < w * h * 0.025) return same; const back = dist(tb, w, h, 1), need = 3; for (let i = 0; i < tb.length; i++) if (back[i] <= need) tb[i] = 1;
+    // the sheet: everything the table doesn't cover
+    const pap = tb.map(v => 1 - v), P = parts(pap, w, h, 1), big = P.list.slice(1).sort((a, b) => b.n - a.n)[0]; if (!big || big.n < w * h * 0.2) return same; for (let i = 0; i < tb.length; i++) if (P.lab[i] && P.lab[i] !== big.id) tb[i] = 1;
+    const c = [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([a, b]) => { let best = null, bv = 1e9; for (let y = big.y0; y <= big.y1; y++) for (let x = big.x0; x <= big.x1; x++) if (P.lab[y * w + x] === big.id && a * x + b * y < bv) { bv = a * x + b * y; best = [x, y]; } return best; });
+    let ar = 0; for (let i = 0; i < 4; i++) { const p = c[i], q = c[(i + 1) % 4]; ar += p[0] * q[1] - q[0] * p[1]; } ar = Math.abs(ar) / 2; const rimT = rim.filter(i => tb[i]).length / rim.length;
+    const whole = rimT > 0.85 && ar > big.n * 0.93 && ar < big.n * 1.09;
+    // a dark outer wall right at the edge of a tight crop is not a table
+    const B4 = [[big.x0, big.y0], [big.x1, big.y0], [big.x1, big.y1], [big.x0, big.y1]], lean = Math.max(...c.map((p, i) => hyp(p[0] - B4[i][0], p[1] - B4[i][1])));
+    if (lean < Math.max(w, h) * 0.02 && Math.max(big.x0, big.y0, w - 1 - big.x1, h - 1 - big.y1) < Math.max(w, h) * 0.045) return same;
+    if (whole) return square(img, c.map(p => [(p[0] + 0.5) * f, (p[1] + 0.5) * f]), -0.003);
+    // only part of the sheet's outline shows: paint the table over with the nearest paper colour
+    const o = new Uint8ClampedArray(data), grow = dist(tb, w, h, 1), fill = i => { const y = (i / w) | 0, x = i % w; for (let r = 2; r < Math.max(w, h); r += 2) for (const [a, b] of [[r, 0], [-r, 0], [0, r], [0, -r]]) { const X = x + a, Y = y + b; if (X >= 0 && Y >= 0 && X < w && Y < h && grow[Y * w + X] > 4) return Y * w + X; } return -1; };
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * w + x; if (grow[i] > 1.5) continue; const q = fill(i), qy = (q / w) | 0, qx = q % w, k = q < 0 ? 0 : (qy * f * W + qx * f) * 4; for (let b = 0; b < (y === h - 1 ? H - y * f : f); b++) for (let a = 0; a < (x === w - 1 ? W - x * f : f); a++) { const j = ((y * f + b) * W + x * f + a) * 4; o[j] = q < 0 ? 240 : data[k]; o[j + 1] = q < 0 ? 240 : data[k + 1]; o[j + 2] = q < 0 ? 240 : data[k + 2]; } }
+    return { img: { data: o, width: W, height: H }, changed: true, squared: false };
+  }
+
+  // ---------- mask helpers ----------
+  // distance (in pixels) from every pixel to the nearest pixel whose value is "v"
+  function dist(m, W, H, v) {
+    const d = new Float32Array(W * H), B = 1e6, S = Math.SQRT2; for (let i = 0; i < d.length; i++) d[i] = m[i] === v ? 0 : B;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x; let q = d[i]; if (!q) continue; if (x) q = Math.min(q, d[i - 1] + 1); if (y) { q = Math.min(q, d[i - W] + 1); if (x) q = Math.min(q, d[i - W - 1] + S); if (x < W - 1) q = Math.min(q, d[i - W + 1] + S); } d[i] = q; }
+    for (let y = H - 1; y >= 0; y--) for (let x = W - 1; x >= 0; x--) { const i = y * W + x; let q = d[i]; if (!q) continue; if (x < W - 1) q = Math.min(q, d[i + 1] + 1); if (y < H - 1) { q = Math.min(q, d[i + W] + 1); if (x) q = Math.min(q, d[i + W - 1] + S); if (x < W - 1) q = Math.min(q, d[i + W + 1] + S); } d[i] = q; }
+    return d;
+  }
+  // connected parts; "v" picks ink (1, 8 neighbours) or paper (0, 4 neighbours)
+  function parts(m, W, H, v = 1) {
+    const lab = new Int32Array(W * H), out = [null], st = new Int32Array(W * H);
+    for (let s = 0; s < lab.length; s++) {
+      if (m[s] !== v || lab[s]) continue; const id = out.length, p = { id, n: 0, x0: W, y0: H, x1: 0, y1: 0 }; let k = 0; st[k++] = s; lab[s] = id;
+      while (k) { const i = st[--k], x = i % W, y = (i / W) | 0; p.n++; if (x < p.x0) p.x0 = x; if (x > p.x1) p.x1 = x; if (y < p.y0) p.y0 = y; if (y > p.y1) p.y1 = y; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { if ((!a && !b) || (!v && a && b)) continue; const X = x + a, Y = y + b; if (X < 0 || Y < 0 || X >= W || Y >= H) continue; const j = Y * W + X; if (m[j] === v && !lab[j]) { lab[j] = id; st[k++] = j; } } }
+      p.w = p.x1 - p.x0 + 1; p.h = p.y1 - p.y0 + 1; out.push(p);
+    }
+    return { lab, list: out };
+  }
+  // stroke width at every ink pixel: the shortest of its runs in four directions
+  function strokes(m, W, H) {
+    const o = new Float32Array(W * H).fill(1e6);
+    const run = (x, y, dx, dy, k) => { while (x >= 0 && y >= 0 && x < W && y < H) { if (!m[y * W + x]) { x += dx; y += dy; continue; } let n = 0, X = x, Y = y; while (X >= 0 && Y >= 0 && X < W && Y < H && m[Y * W + X]) { n++; X += dx; Y += dy; } const L = n * k; for (let i = 0; i < n; i++) { const j = y * W + x; if (L < o[j]) o[j] = L; x += dx; y += dy; } } };
+    for (let y = 0; y < H; y++) { run(0, y, 1, 0, 1); run(0, y, 1, 1, Math.SQRT2); run(0, y, 1, -1, Math.SQRT2); } for (let x = 0; x < W; x++) { run(x, 0, 0, 1, 1); if (x) { run(x, 0, 1, 1, Math.SQRT2); run(x, H - 1, 1, -1, Math.SQRT2); } }
+    return o;
+  }
+  // thin a mask down to lines one pixel wide (Zhang-Suen)
+  function thin(m0, W, H) {
+    const m = m0.slice(); for (let x = 0; x < W; x++) m[x] = m[(H - 1) * W + x] = 0; for (let y = 0; y < H; y++) m[y * W] = m[y * W + W - 1] = 0;
+    let L = []; for (let i = 0; i < m.length; i++) if (m[i]) L.push(i); let go = true;
+    while (go) { go = false; for (let s = 0; s < 2; s++) { const del = []; for (const i of L) { const a = m[i - W], b = m[i - W + 1], c = m[i + 1], d = m[i + W + 1], e = m[i + W], f = m[i + W - 1], g = m[i - 1], h = m[i - W - 1], n = a + b + c + d + e + f + g + h; if (n < 2 || n > 6) continue; if ((!a && b) + (!b && c) + (!c && d) + (!d && e) + (!e && f) + (!f && g) + (!g && h) + (!h && a) !== 1) continue; if (s ? (a && c && g) || (a && e && g) : (a && c && e) || (c && e && g)) continue; del.push(i); } if (del.length) { go = true; for (const i of del) m[i] = 0; L = L.filter(i => m[i]); } } }
+    // stair-steps on slanting lines would look like junctions: drop every pixel the line doesn't need
+    for (const i of L) { const q = [m[i + 1], m[i - W + 1], m[i - W], m[i - W - 1], m[i - 1], m[i + W - 1], m[i + W], m[i + W + 1]]; let n = 0, c = 0; for (const v of q) n += v; for (let k = 0; k < 8; k += 2) { const a = 1 - q[k], b = 1 - q[k + 1], d = 1 - q[(k + 2) % 8]; c += a - a * b * d; } if (n >= 2 && c === 1) m[i] = 0; }
+    return m;
+  }
+  // follow the thin lines between ends and junctions
+  function chains(sk, W) {
+    const N8 = [1, W, -1, -W, W + 1, W - 1, -W - 1, -W + 1], nb = i => N8.filter(d => sk[i + d]).map(d => i + d), pts = []; for (let i = 0; i < sk.length; i++) if (sk[i]) pts.push(i);
+    const deg = i => { const a = [sk[i - W], sk[i - W + 1], sk[i + 1], sk[i + W + 1], sk[i + W], sk[i + W - 1], sk[i - 1], sk[i - W - 1]]; let t = 0; for (let k = 0; k < 8; k++) if (!a[k] && a[(k + 1) % 8]) t++; return t; };
+    const node = new Uint8Array(sk.length); for (const i of pts) { const n = nb(i).length; if (n === 1 || deg(i) >= 3 || n >= 4) node[i] = 1; }
+    const used = new Uint8Array(sk.length), out = [], P = i => [i % W, (i / W) | 0];
+    const walk = (s, f) => { const c = [s, f]; used[f] = node[f] ? 0 : 1; let p = s, q = f; while (!node[q]) { const n = nb(q).filter(j => j !== p && !c.includes(j, Math.max(0, c.length - 4)) && (!used[j] || node[j])); if (!n.length) break; const j = n.find(k => node[k]) ?? n[0]; p = q; q = j; if (!node[q]) used[q] = 1; c.push(q); if (q === s) break; } return c.map(P); };
+    for (const i of pts) if (node[i]) for (const j of nb(i)) if (!used[j] && !(node[j] && j < i)) out.push(walk(i, j));
+    for (const i of pts) if (!used[i] && !node[i]) { used[i] = 1; const n = nb(i); if (n.length) out.push(walk(i, n[0])); }
+    return out;
+  }
+  // cut a run wherever it turns sharply, so a door leaf and its swing come apart
+  function corners(c, k) {
+    const n = c.length; if (n < k * 2 + 3) return [c]; const cut = [0], t = i => { const a = c[i - k], b = c[i], d = c[i + k], p = Math.atan2(b[1] - a[1], b[0] - a[0]), q = Math.atan2(d[1] - b[1], d[0] - b[0]); return angDiff(p / D2R, q / D2R, 360); };
+    for (let i = k; i < n - k; i++) { const v = t(i); if (v < 48) continue; let b = i, bv = v; while (i < n - k && t(i) >= 48) { const q = t(i); if (q > bv) { bv = q; b = i; } i++; } cut.push(b); } cut.push(n - 1); const o = []; for (let i = 0; i < cut.length - 1; i++) o.push(c.slice(cut[i], cut[i + 1] + 1)); return o;
+  }
+  function simplify(p, eps) {
+    const keep = new Uint8Array(p.length); keep[0] = keep[p.length - 1] = 1; const st = [[0, p.length - 1]];
+    if (hyp(p[0][0] - p[p.length - 1][0], p[0][1] - p[p.length - 1][1]) < 3 && p.length > 8) { let b = 0, k = 0; p.forEach((q, i) => { const d = hyp(q[0] - p[0][0], q[1] - p[0][1]); if (d > b) { b = d; k = i; } }); keep[k] = 1; st.length = 0; st.push([0, k], [k, p.length - 1]); }
+    while (st.length) { const [i, j] = st.pop(); if (j - i < 2) continue; const [x, y] = p[i], dx = p[j][0] - x, dy = p[j][1] - y, L = hyp(dx, dy) || 1; let b = 0, k = 0; for (let q = i + 1; q < j; q++) { const d = Math.abs((p[q][0] - x) * dy - (p[q][1] - y) * dx) / L; if (d > b) { b = d; k = q; } } if (b > eps) { keep[k] = 1; st.push([i, k], [k, j]); } }
+    const o = []; keep.forEach((v, i) => v && o.push(i)); return o;
+  }
+
+  // ---------- segments ----------
+  const segLen = s => hyp(s.b[0] - s.a[0], s.b[1] - s.a[1]), dirOf = s => { const L = segLen(s) || 1; return [(s.b[0] - s.a[0]) / L, (s.b[1] - s.a[1]) / L]; };
+  const angOf = s => Math.atan2(s.b[1] - s.a[1], s.b[0] - s.a[0]) / D2R;
+  const angDiff = (a, b, m = 180) => { const d = ((a - b) % m + m) % m; return Math.min(d, m - d); };
+  const off = (p, s) => { const u = dirOf(s); return (p[0] - s.a[0]) * u[1] - (p[1] - s.a[1]) * u[0]; };
+  const pos = (p, s) => { const u = dirOf(s); return (p[0] - s.a[0]) * u[0] + (p[1] - s.a[1]) * u[1]; };
+  function cross(s, t) { const [ux, uy] = dirOf(s), [vx, vy] = dirOf(t), d = ux * vy - uy * vx; if (Math.abs(d) < 0.17) return null; const k = ((t.a[0] - s.a[0]) * vy - (t.a[1] - s.a[1]) * vx) / d; return [s.a[0] + ux * k, s.a[1] + uy * k]; }
+  // straight line through the middle part of a run of points; its ends are where the run ends
+  function fit(pts, trim) {
+    const n = pts.length, t = Math.min(Math.floor(n * 0.25), trim), q = pts.slice(t, n - t || n); let mx = 0, my = 0; for (const p of q) { mx += p[0]; my += p[1]; } mx /= q.length; my /= q.length;
+    let xx = 0, xy = 0, yy = 0; for (const p of q) { const a = p[0] - mx, b = p[1] - my; xx += a * a; xy += a * b; yy += b * b; } const th = 0.5 * Math.atan2(2 * xy, xx - yy), u = [Math.cos(th), Math.sin(th)], pr = p => (p[0] - mx) * u[0] + (p[1] - my) * u[1]; let k0 = pr(pts[0]), k1 = pr(pts[n - 1]);
+    return { a: [mx + u[0] * k0, my + u[1] * k0], b: [mx + u[0] * k1, my + u[1] * k1] };
+  }
+  const turnTo = (s, deg) => { const L = segLen(s) / 2, m = [(s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2], f = Math.cos((angOf(s) - deg) * D2R) < 0 ? -1 : 1, c = Math.cos(deg * D2R) * L * f, d = Math.sin(deg * D2R) * L * f; s.a = [m[0] - c, m[1] - d]; s.b = [m[0] + c, m[1] + d]; return s; };
+  // the building's own axis, in degrees either side of level
+  function axis(S) { const h = new Float32Array(90); for (const s of S) { const a = ((angOf(s) % 90) + 90) % 90, L = segLen(s); for (let k = -2; k <= 2; k++) h[(Math.round(a) + k + 90) % 90] += L * (3 - Math.abs(k)); } let b = 0; for (let i = 1; i < 90; i++) if (h[i] > h[b]) b = i; let s = 0, w = 0; for (const q of S) { let d = (((angOf(q) % 90) + 90) % 90) - b; if (d > 45) d -= 90; if (d < -45) d += 90; if (Math.abs(d) < 4) { s += d * segLen(q); w += segLen(q); } } const a = b + (w ? s / w : 0); const r = a > 45 ? a - 90 : a; return Math.abs(r) < 1.2 ? 0 : r; }
+  // join pieces that lie on one line and touch or nearly touch
+  function merge(S, tol, gap) {
+    S = S.slice().sort((p, q) => segLen(q) - segLen(p)).slice(0, 700);
+    for (let i = 0; i < S.length; i++) for (let j = i + 1; j < S.length; j++) {
+      const s = S[i], t = S[j]; if (angDiff(angOf(s), angOf(t)) > (segLen(t) < tol * 8 ? 14 : 6)) continue; if (Math.abs(off(t.a, s)) > tol || Math.abs(off(t.b, s)) > tol) continue;
+      const L = segLen(s), p = pos(t.a, s), q = pos(t.b, s), lo = Math.min(p, q), hi = Math.max(p, q); if (lo > L + gap || hi < -gap) continue;
+      const u = dirOf(s), wt = segLen(t) / (L + segLen(t)), o = (off(t.a, s) + off(t.b, s)) / 2 * wt, base = [s.a[0] + u[1] * o, s.a[1] - u[0] * o], k0 = Math.min(0, lo), k1 = Math.max(L, hi);
+      s.a = [base[0] + u[0] * k0, base[1] + u[1] * k0]; s.b = [base[0] + u[0] * k1, base[1] + u[1] * k1]; S.splice(j, 1); j = i;
+    }
+    return S;
+  }
+  // stretch or trim wall ends so corners and T-junctions meet
+  function join(S, reach) {
+    for (const s of S) for (const e of ['a', 'b']) { let best = null, bd = reach; for (const t of S) { if (t === s) continue; const x = cross(s, t); if (!x) continue; const p = pos(x, t); if (p < -reach || p > segLen(t) + reach) continue; const d = hyp(x[0] - s[e][0], x[1] - s[e][1]); if (d < bd) { bd = d; best = x; } } if (best) s['_' + e] = best; }
+    for (const s of S) for (const e of ['a', 'b']) if (s['_' + e]) { s[e] = s['_' + e]; delete s['_' + e]; }
+    return S.filter(s => segLen(s) > 2);
+  }
+
+  // ---------- which marks are walls ----------
+  const DIM = 1400;
+  // the ink without its lettering: bold labels are as thick as walls and would be taken for them
+  function unlettered(ink, W, H) {
+    const { rows, lab } = textLines(ink, W, H), off = new Uint8Array(lab.length ? Math.max(...rows.flatMap(r => [...r.ids]), 0) + 1 : 1), of = new Map(); for (const p of parts(ink, W, H).list) if (p) of.set(p.id, p);
+    for (const r of rows) { const L = [...r.ids].map(i => of.get(i)).filter(Boolean); if (L.length < 3 || L.filter(p => p.n <= p.w * p.h * 0.88 && Math.min(p.w, p.h) > 2 && Math.max(p.w, p.h) > 4).length < Math.max(2, L.length * 0.4)) continue; for (const p of L) off[p.id] = 1; } // a row of solid blocks is pillars, not a word
+    const o = ink.slice(); for (let i = 0; i < o.length; i++) if (o[i] && lab[i] < off.length && off[lab[i]]) o[i] = 0; o.pale = ink.pale; o.dark = ink.dark; return o;
+  }
+  function wallMask(ink, W, H) {
+    const size = Math.max(W, H), st = strokes(ink, W, H), h = new Float32Array(Math.ceil(size * 0.08) + 2); for (let i = 0; i < ink.length; i++) if (ink[i]) { const w = Math.round(st[i]); if (w < h.length) h[w] += 1 / Math.max(1, w); }
+    let ht = 0; for (const v of h) ht += v; const hs = h.map((v, i) => v + (h[i + 1] || 0)); let tw = 0; // width of the finest pen line in real use
+    for (let w = 1; w < h.length - 1 && !tw; w++) if (hs[w] > ht * 0.07 && h[w] >= h[w + 1]) tw = w; if (!tw) for (let w = 1; w < h.length; w++) if (h[w] > (h[tw] || 0)) tw = w;
+    const fatten = (m, cut) => { const d = dist(m, W, H, 0), core = new Uint8Array(m.length); let any = 0; for (let i = 0; i < m.length; i++) if (d[i] > cut) { core[i] = 1; any = 1; } if (!any) return null; const e = dist(core, W, H, 1), o = new Uint8Array(m.length); for (let i = 0; i < m.length; i++) o[i] = m[i] && e[i] <= cut + 0.8 ? 1 : 0; return o; };
+    const worth = m => { const s2 = strokes(m, W, H), hh = new Float32Array(h.length); let L = 0, blob = 0, x0 = W, x1 = 0, y0 = H, y1 = 0; const { lab, list } = parts(m, W, H); for (let i = 0; i < m.length; i++) if (m[i]) { const p = list[lab[i]]; if (Math.max(p.w, p.h) < size * 0.05) continue; const w = Math.round(s2[i]); if (w >= hh.length) { blob++; continue; } hh[w] += 1 / Math.max(1, w); L += 1 / Math.max(1, w); const x = i % W, y = (i / W) | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } let a = 0, th = 0; for (let w = 0; w < hh.length; w++) { a += hh[w]; if (a >= L * 0.6) { th = w; break; } } return { L, th, blob, w: x1 - x0, h: y1 - y0 }; };
+    let ix0 = W, ix1 = 0, iy0 = H, iy1 = 0; for (let i = 0; i < ink.length; i++) if (ink[i]) { const x = i % W, y = (i / W) | 0; ix0 = Math.min(ix0, x); ix1 = Math.max(ix1, x); iy0 = Math.min(iy0, y); iy1 = Math.max(iy1, y); }
+    const good = q => q.L > size * 0.9 && q.w > (ix1 - ix0) * 0.3 && q.h > (iy1 - iy0) * 0.3 && q.th > 0;
+    // solid walls: clearly thicker than the pen lines
+    const cut = Math.max(4, tw * 2.2 + 1) / 2, solid = tw < size * 0.012 && fatten(ink, cut); if (solid) { const q = worth(solid); if (good(q)) return { mask: solid, th: q.th, style: 'solid', tw }; }
+    // walls drawn as two lines: find the usual spacing between long parallel lines and fill between them
+    const runs = min => { const L = [new Uint8Array(ink.length), new Uint8Array(ink.length)]; for (let o = 0; o < 2; o++) { const A = o ? H : W, B = o ? W : H, at = (a, b) => o ? a * W + b : b * W + a; for (let b = 0; b < B; b++) for (let a = 0; a < A;) { if (!ink[at(a, b)]) { a++; continue; } let e = a; while (e < A && ink[at(e, b)]) e++; if (e - a >= min) for (let k = a; k < e; k++) L[o][at(k, b)] = 1; a = e; } } return L; }, long = runs(size * 0.035);
+    // from each long line to the next long line beside it; hatching between the two doesn't matter
+    const gmax = Math.round(size * 0.035), hg = new Float32Array(gmax + 2);
+    const facing = (L, count) => { const out = []; for (let o = 0; o < 2; o++) { const A = o ? H : W, B = o ? W : H, at = (a, b) => o ? a * W + b : b * W + a; for (let a = 0; a < A; a++) for (let b = 1; b < B; b++) { if (!(L[o][at(a, b - 1)] && !L[o][at(a, b)])) continue; let e = b, k = 0; while (e < B && e - b <= gmax && !L[o][at(a, e)]) { if (ink[at(a, e)]) k++; e++; } if (e < B && e - b <= gmax && e - b >= 2 && k <= (e - b) * 0.6) { if (count) hg[e - b]++; out.push([o, a, b, e]); } } } return out; };
+    const pairs = facing(long, true), bits = facing(runs(size * 0.012), false);
+    const sm = hg.map((v, i) => v + (hg[i - 1] || 0) + (hg[i + 1] || 0)), tryLim = [];
+    for (let i = 3; i <= gmax; i++) if (sm[i] > size * 0.3 && sm[i] >= (sm[i - 1] || 0) && sm[i] >= (sm[i + 1] || 0)) tryLim.push(i);
+    // Tables, stairs and title blocks have close lines too. The walls are the thickness at which the filled strips join up into a building.
+    const found = []; const cut2 = Math.max(tw * 1.5, 2.2 + tw * 0.5);
+    for (const g of tryLim) {
+      const lim = Math.round(g * 1.18) + 1, m = long[0].map((v, i) => v | long[1][i]); for (const [o, a, b, e] of pairs) if (e - b <= lim) for (let k = b; k < e; k++) m[o ? a * W + k : k * W + a] = 2;
+      { const near = dist(m, W, H, 2), ok = tryLim.filter(q => q <= g && sm[q] > sm[g] * 0.3), like = d => ok.some(q => Math.abs(d - q) <= Math.max(1.5, q * 0.15)); for (const [o, a, b, e] of bits) if (e - b <= lim && like(e - b) && near[o ? a * W + b : b * W + a] <= lim * 1.6) for (let k = b - 1; k <= e; k++) m[o ? a * W + k : k * W + a] = 1; for (let i = 0; i < m.length; i++) if (m[i]) m[i] = 1; } // short pieces of wall between two doors
+      // the small squares left where two hollow walls cross
+      const { lab, list } = parts(m, W, H, 0), din = dist(m, W, H, 1), deep = new Float32Array(list.length); for (let i = 0; i < m.length; i++) if (!m[i] && din[i] > deep[lab[i]]) deep[lab[i]] = din[i];
+      for (let i = 0; i < m.length; i++) if (!m[i]) { const p = list[lab[i]]; if ((p.w <= lim * 1.6 && p.h <= lim * 1.6) || deep[lab[i]] * 2 <= lim * 0.8 + 2) m[i] = 1; }
+      const f = fatten(m, Math.max(cut2, g > 12 ? 0 : g * 0.3 + tw * 0.5)); if (!f) continue; const P = parts(f, W, H), big = P.list.slice(1).sort((a, b) => b.w * b.h - a.w * a.h)[0]; if (!big || Math.min(big.w, big.h) < size * 0.12) continue;
+      found.push({ area: big.w * big.h, f, P, big, lim });
+    }
+    const top = Math.max(0, ...found.map(q => q.area)), most = found.find(q => q.area > top * 0.55);
+    if (most) { const { f, P, big, lim } = most; for (let i = 0; i < f.length; i++) if (f[i]) { const p = P.list[P.lab[i]]; if (p.x1 < big.x0 - lim || p.x0 > big.x1 + lim || p.y1 < big.y0 - lim || p.y0 > big.y1 + lim) f[i] = 0; } const q = worth(f); if (q.L > size * 0.9 && q.th > 0 && q.w > size * 0.15 && q.h > size * 0.12) return { mask: f, th: q.th, style: 'double', tw }; }
+    return { mask: ink.slice(), th: tw, style: 'line', tw };
+  }
+
+  // ---------- openings ----------
+  function makeProbe(ink, wall, W, H) {
+    const pale = ink.pale || ink;
+    const at = (m, x, y, r) => { x = Math.round(x); y = Math.round(y); for (let b = -r; b <= r; b++) for (let a = -r; a <= r; a++) { const X = x + a, Y = y + b; if (X >= 0 && Y >= 0 && X < W && Y < H && m[Y * W + X]) return true; } return false; };
+    return {
+      // a door's swing: a quarter circle from one side of the gap round to the open leaf
+      swing(s, p, e, th, slack) {
+        const u = dirOf(s), g = e - p; let best = null; const leafAt = (cx, cy, r, side) => { let b = 0; for (let o = -3; o <= 3; o++) { let n = 0, m = 0; for (let k = 0.3; k < 0.95; k += 0.05) { m++; if (at(pale, cx + u[0] * o - u[1] * r * k * side, cy + u[1] * o + u[0] * r * k * side, 1)) n++; } b = Math.max(b, n / m); } return b; };
+        const tryArc = (hp, dir, rad) => { for (const side of [1, -1]) for (const o of [0, side * th / 2, -side * th / 2]) for (const k of [0.86, 0.93, 1, 1.07, 1.14]) { const r = rad * k, cx = s.a[0] + u[0] * hp - u[1] * o, cy = s.a[1] + u[1] * hp + u[0] * o; let n = 0, m = 0, busy = 0; for (let a = 14; a <= 80; a += 3) { const c = Math.cos(a * D2R) * r * dir, d = Math.sin(a * D2R) * r * side, x = cx + u[0] * c - u[1] * d, y = cy + u[1] * c + u[0] * d; if (Math.abs(d + o) < th * 0.6 + 2) continue; m++; if (!at(pale, x, y, slack) || at(wall, x, y, 0)) continue; n++; const G = slack * 2 + 3, ex = c / r * G, ey = d / r * G; for (const g of [1, -1]) if (at(pale, x + g * (u[0] * ex - u[1] * ey), y + g * (u[1] * ex + u[0] * ey), 0)) busy += 0.5; } const q = (n - busy * 0.45) / m; if (m > 6 && q > 0.66 && (!best || q > best.q)) best = { q, arc: n / m, leaf: leafAt(cx, cy, r, side), side, hinge: hp === p ? 0 : 1 }; } };
+        tryArc(p, 1, g); tryArc(e, -1, g); if (best) return best; tryArc(p, 1, g / 2); const L = best; best = null; tryArc(e, -1, g / 2); return L && best ? { q: best.q, arc: Math.min(L.arc, best.arc), leaf: Math.min(L.leaf, best.leaf), side: L.side, hinge: 0, pair: true } : null;
+      },
+      // glazing: thin lines running along the gap, inside the wall's thickness
+      glass(s, p, e, th) {
+        const u = dirOf(s), n = Math.max(6, Math.round(e - p)), R = Math.max(3, Math.round(th * 0.75)); let hit = 0, tot = 0;
+        for (let i = 2; i < n - 2; i++) { const d = p + (e - p) * i / n, x = s.a[0] + u[0] * d, y = s.a[1] + u[1] * d; let on = false; tot++; for (let o = -R; o <= R && !on; o++) on = at(ink, x - u[1] * o, y + u[0] * o, 0); if (on) hit++; }
+        return tot ? hit / tot : 0;
+      },
+      // two or more separate lines along the gap, faint ones too: a window, whatever stands in front of it
+      panes(s, p, e, th) {
+        const u = dirOf(s), n = Math.max(6, Math.round(e - p)), R = Math.round(th * 0.62); let hit = 0, tot = 0;
+        for (let i = 3; i < n - 3; i++) { const d = p + (e - p) * i / n, x = s.a[0] + u[0] * d, y = s.a[1] + u[1] * d; let k = 0, was = false, on = 0; for (let o = -R; o <= R; o++) { const v = at(pale, x - u[1] * o, y + u[0] * o, 0); if (v) on++; if (v && !was) k++; was = v; } tot++; if (k >= 2 && on < R * 1.5) hit++; }
+        return tot ? hit / tot : 0;
+      },
+    };
+  }
+
+  // ---------- the reader ----------
+  function read(img) {
+    const W = img.width, H = img.height, none = { walls: [], th: 0, style: 'none', axis: 0 }; if (W < 40 || H < 40) return none;
+    const ink = inkOf(img), size = Math.max(W, H); let cnt = 0; for (const v of ink) cnt += v; if (cnt < size * 0.3 || cnt > W * H * 0.6) return none;
+    const wm = wallMask(unlettered(ink, W, H), W, H), line = wm.style === 'line', mask = wm.mask; let th = Math.max(2, wm.th);
+    // lettering and other small marks
+    { const { lab, list } = parts(mask, W, H), lim = size * (line ? 0.055 : 0.012); for (let i = 0; i < mask.length; i++) if (mask[i]) { const p = list[lab[i]]; if (Math.max(p.w, p.h) < lim) mask[i] = 0; } }
+    const marks = [];
+    if (line) { // windows in sketches are narrow boxes on the wall: note them, then fill them so the wall stays whole
+      const near = dist(mask, W, H, 1), shut = new Uint8Array(mask.length), hr = Math.max(1.5, size * 0.0022); for (let i = 0; i < mask.length; i++) shut[i] = near[i] <= hr ? 1 : 0; // a corner that doesn't quite close still counts as closed
+      const { lab, list } = parts(shut, W, H, 0), fill = new Uint8Array(list.length), area = p => p.n, nar = Math.max(6, size * 0.028);
+      for (const p of list) if (p) { const s = Math.min(p.w, p.h), l = Math.max(p.w, p.h); if (s <= nar && l <= size * 0.28) { fill[p.id] = 1; if (l >= s * 2 && l > size * 0.022 && area(p) > s * l * 0.35) marks.push({ x0: p.x0 - hr, y0: p.y0 - hr, x1: p.x1 + hr, y1: p.y1 + hr }); } }
+      const hole = new Uint8Array(mask.length); let any = 0; for (let i = 0; i < mask.length; i++) if (fill[lab[i]]) { hole[i] = 1; any = 1; } if (any) { const hd = dist(hole, W, H, 1); for (let i = 0; i < mask.length; i++) if (hd[i] <= hr + 1) mask[i] = 1; }
+    }
+    const wallPix = mask.slice(), ch = chains(thin(mask, W, H), W).flatMap(c => line ? corners(c, Math.max(5, Math.round(size * 0.008))) : [c]), eps = line ? Math.max(2.5, size * 0.0065) : Math.max(1.8, th * 0.3), trim = Math.round(th);
+    let S = []; const arcs = [];
+    for (const c of ch) {
+      if (c.length < 3) continue; const k = simplify(c, eps);
+      if (line) { // a door swing in a sketch: a steady bend, not a corner
+        const L = c.length, chord = hyp(c[0][0] - c[L - 1][0], c[0][1] - c[L - 1][1]); let dev = 0; const q = { a: c[0], b: c[L - 1] }; if (chord > 6) for (const p of c) dev = Math.max(dev, Math.abs(off(p, q)));
+        if (chord > size * 0.025 && chord < size * 0.24 && dev / chord > 0.11 && dev / chord < 0.36) { const m = c[L >> 1], x = (c[0][0] + c[L - 1][0]) / 2, y = (c[0][1] + c[L - 1][1]) / 2, sag = hyp(m[0] - x, m[1] - y), r = (chord * chord / 4 + sag * sag) / (2 * sag), ux = (x - m[0]) / sag, uy = (y - m[1]) / sag, cx = m[0] + ux * r, cy = m[1] + uy * r; let bad = 0; for (const p of c) if (Math.abs(hyp(p[0] - cx, p[1] - cy) - r) > Math.max(3, r * 0.09)) bad++; if (bad < L * 0.12) { arcs.push({ c: [cx, cy], r, e: [c[0], c[L - 1]] }); continue; } }
+      }
+      for (let i = 0; i < k.length - 1; i++) { const p = c.slice(k[i], k[i + 1] + 1); if (p.length < 3) continue; const s = fit(p, trim); s.n = p.length; if (segLen(s) >= 2) S.push(s); }
+    }
+    // texture or noise: next to nothing in it runs straight for any distance
+    let far = 0, all = 0; for (const s of S) { const L = segLen(s); all += L; if (L > size * 0.03) far += L; } if (!S.length || far < all * 0.2) return none;
+    const ax = axis(S), snap = (s, t) => { for (const a of [ax, ax + 90]) if (angDiff(angOf(s), a) < t) return turnTo(s, a); return s; };
+    if (wm.style === 'double') S = S.filter(s => Math.min(angDiff(angOf(s), ax), angDiff(angOf(s), ax + 90)) < 12);
+    const small = line ? size * 0.02 : th * 0.9; S = S.map(s => snap(s, segLen(s) < size * 0.06 ? 16 : 7)); const tol = line ? size * 0.009 : Math.max(2, th * 0.55);
+    S = merge(S.filter(s => segLen(s) >= Math.max(3, small * 0.5)), tol, line ? size * 0.012 : th * 0.9).map(s => snap(s, 7)); S = merge(S, tol, line ? size * 0.012 : th * 0.9);
+    const free = (s, e, R) => !S.some(t => t !== s && Math.abs(off(s[e], t)) < R && pos(s[e], t) > -R && pos(s[e], t) < segLen(t) + R);
+    // spurs and overshoots
+    const R0 = line ? size * 0.012 : th * 0.8; S = S.filter(s => segLen(s) >= small || (!line && !free(s, 'a', R0 * 2) && !free(s, 'b', R0 * 2)) || (!line && S.some(t => t !== s && segLen(t) > segLen(s) * 2 && Math.abs(off(s.a, t)) < tol * 1.3 && Math.abs(off(s.b, t)) < tol * 1.3)));
+    S = join(S, line ? size * 0.022 : th * (wm.style === 'double' ? 1.9 : 1.3));
+    if (line) S = S.filter(s => segLen(s) >= size * 0.04 || (!free(s, 'a', R0) && !free(s, 'b', R0)));
+
+    // walls on one line with a gap between them, or a wall that stops short of the next: doors, windows, open ways
+    const probe = makeProbe(ink, wallPix, W, H), slack = line ? Math.max(2, Math.round(size * 0.004)) : Math.max(1, Math.round(size * 0.0015)), pt = line ? Math.max(4, size * 0.006) : th;
+    const ops = new Map(S.map(s => [s, []])), limG = size * 0.13, limE = size * 0.3, leafs = [];
+    const kindOf = (s, p, e) => { const g = e - p, sw = g < size * 0.22 && probe.swing(s, p, e, pt, slack), glazed = !line && probe.panes(s, p, e, th) > 0.72; if (sw && (!glazed || (sw.arc > 0.93 && sw.leaf > 0.75))) { leafs.push({ s: { a: s.a.slice(), b: s.b.slice() }, p, e, sw }); return Object.assign({ k: 'd' }, sw.pair ? { pair: 1 } : { hinge: sw.hinge }, { side: sw.side }); } if (glazed || (!line && probe.glass(s, p, e, th) > 0.85)) return { k: 'w' }; return g < limG ? { k: 'g' } : null; };
+    // the part of a gap with no wall in it: a door right beside a corner leaves a stub too short to be found as a wall of its own
+    const bares = (s, p, e) => { if (line) return [[p, e]]; const u = dirOf(s), on = d => { const x = Math.round(s.a[0] + u[0] * d), y = Math.round(s.a[1] + u[1] * d); return x >= 0 && y >= 0 && x < W && y < H && wallPix[y * W + x]; }; const o = []; let r = p; for (let d = p; d <= e + 1; d++) if (d > e || on(d)) { if (d - r > th * 0.8) o.push([r, d]); r = d + 1; } return o.length ? o : [[p, e]]; };
+    const kindsOf = (s, p, e) => { const o = []; for (const [a, b] of bares(s, p, e)) { const k = kindOf(s, a, b); if (!k) return null; o.push({ s: a, e: b, ...k }); } return o; };
+    let go = true;
+    while (go) { go = false; const C = []; for (let i = 0; i < S.length; i++) for (let j = i + 1; j < S.length; j++) { const s = segLen(S[i]) >= segLen(S[j]) ? S[i] : S[j], t = s === S[i] ? S[j] : S[i]; if (angDiff(angOf(s), angOf(t)) > 4 || Math.abs(off(t.a, s)) > tol * 1.5 || Math.abs(off(t.b, s)) > tol * 1.5) continue; const L = segLen(s), lo = Math.min(pos(t.a, s), pos(t.b, s)), hi = Math.max(pos(t.a, s), pos(t.b, s)), after = lo > L - 1, g = after ? lo - L : -hi; if ((!after && hi > 1) || g < 1 || g > limE) continue; C.push({ s, t, g, p: after ? L : hi, e: after ? lo : 0, after, lo, hi }); }
+      C.sort((a, b) => a.g - b.g);
+      for (const c of C) { if (S.some(q => q !== c.s && q !== c.t && angDiff(angOf(q), angOf(c.s)) > 20 && (() => { const x = cross(c.s, q); if (!x) return false; const k = pos(x, c.s), m = pos(x, q); return k > c.p + c.g * 0.12 && k < c.e - c.g * 0.12 && m > -tol && m < segLen(q) + tol; })())) continue;
+        const k = kindsOf(c.s, c.p, c.e); if (!k) continue; const flip = pos(c.t.a, c.s) > pos(c.t.b, c.s), TL = segLen(c.t), u = dirOf(c.s), sh = c.after ? 0 : -c.lo, os = ops.get(c.s).map(o => ({ ...o, s: o.s + sh, e: o.e + sh })), ot = ops.get(c.t).map(o => flip ? { ...o, s: c.lo + sh + TL - o.e, e: c.lo + sh + TL - o.s, hinge: o.hinge === undefined ? undefined : 1 - o.hinge, side: -o.side } : { ...o, s: o.s + c.lo + sh, e: o.e + c.lo + sh });
+        const all = [...os, ...ot, ...k.map(o => ({ ...o, s: o.s + sh, e: o.e + sh }))].sort((a, b) => a.s - b.s); if (!c.after) c.s.a = [c.s.a[0] + u[0] * c.lo, c.s.a[1] + u[1] * c.lo]; else c.s.b = [c.s.a[0] + u[0] * c.hi, c.s.a[1] + u[1] * c.hi]; ops.delete(c.t); S.splice(S.indexOf(c.t), 1); ops.set(c.s, all); go = true; break; } }
+    // open door leaves and their swings are not walls
+    const dropLeaves = () => { if (!line) return;
+      S = S.filter(s => !leafs.some(l => { const u = dirOf(l.s), g = l.e - l.p, hp = l.sw.hinge ? l.e : l.p, c = [l.s.a[0] + u[0] * hp, l.s.a[1] + u[1] * hp], D = p => hyp(p[0] - c[0], p[1] - c[1]) / g, m = [(s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2]; return segLen(s) < g * 1.1 && [s.a, s.b, m].every(p => D(p) > 0.72 && D(p) < 1.18) && angDiff(angOf(s), angOf(l.s)) > 5 && angDiff(angOf(s), angOf(l.s)) < 85; }));
+      S = S.filter(s => !leafs.some(l => { const u = dirOf(l.s), hp = l.sw.hinge ? l.e : l.p, g = l.e - l.p, c = [l.s.a[0] + u[0] * hp, l.s.a[1] + u[1] * hp]; if (angDiff(angOf(s), angOf(l.s)) < 60 || segLen(s) > g * 1.4) return false; const d = Math.min(hyp(s.a[0] - c[0], s.a[1] - c[1]), hyp(s.b[0] - c[0], s.b[1] - c[1])); return d < g * 0.3; }) && !arcs.some(a => { const L = segLen(s); if (Math.abs(L - a.r) > a.r * 0.35) return false; const near = (p, q, R) => hyp(p[0] - q[0], p[1] - q[1]) < R, R = a.r * 0.3; return a.e.some(q => (near(s.a, a.c, R) && near(s.b, q, R)) || (near(s.b, a.c, R) && near(s.a, q, R))) && (free(s, 'a', R0) || free(s, 'b', R0)); }));
+    };
+    dropLeaves();
+    // how much of a stretch really has wall in it, and whether a wall runs with the building or at a slant
+    const solidOn = (s, p, e) => { const u = dirOf(s); let n = 0; for (let d = Math.max(0, p); d <= e; d++) { const x = Math.round(s.a[0] + u[0] * d), y = Math.round(s.a[1] + u[1] * d); if (x >= 0 && y >= 0 && x < W && y < H && wallPix[y * W + x]) n++; } return n; }, slant = s => Math.min(angDiff(angOf(s), ax), angDiff(angOf(s), ax + 90)) > 3;
+    // a gap between a wall's end and the wall it points at
+    for (const s of S) for (const end of ['a', 'b']) { const loose = free(s, end, R0 * 1.3); let best = null; // at a corner only a door's swing counts
+      for (const t of S) { if (t === s) continue; const x = cross(s, t); if (!x) continue; const m = pos(x, t), k = pos(x, s), g = end === 'a' ? -k : k - segLen(s); const ov = line ? tol : th * 1.3; if (m < -ov || m > segLen(t) + ov || g < (loose ? 1 : th * 1.5) || g > limE || (best && g > best.g)) continue; best = { g, x }; } if (!best) continue;
+      const L = segLen(s), half = line ? 0 : th / 2; const p = end === 'a' ? -best.g + half : L, e = end === 'a' ? 0 : L + best.g - half; if (loose && e - p < th * 0.8) { s[end] = best.x; if (end === 'a') ops.set(s, ops.get(s).map(o => ({ ...o, s: o.s + best.g, e: o.e + best.g }))); continue; } const k = kindsOf(s, p, e); if (k && !line && slant(s) && solidOn(s, 0, L) < (e - p) * 1.3 && !k.every(o => o.k === 'w')) continue; if (!k || (!line && best.g > size * 0.09 && k.some(o => o.k === 'g')) || ((!loose || wm.style === 'double') && !k.every(o => o.k === 'd'))) continue; const sh = end === 'a' ? best.g : 0; const o = ops.get(s).map(q => ({ ...q, s: q.s + sh, e: q.e + sh })); for (const q of k) o.push({ ...q, s: q.s + sh, e: q.e + sh }); s[end] = best.x; ops.set(s, o.sort((a, b) => a.s - b.s)); }
+    // thick walls thin down to lines that stop short of their ends: measure each opening on the drawing itself
+    if (!line) for (const s of S) { const u = dirOf(s), on = d => { const x = Math.round(s.a[0] + u[0] * d), y = Math.round(s.a[1] + u[1] * d); return x >= 0 && y >= 0 && x < W && y < H && wallPix[y * W + x]; }; for (const o of ops.get(s)) { const m = (o.s + o.e) / 2; let a = m, b = m; while (a > o.s - th && !on(a)) a--; while (b < o.e + th && !on(b)) b++; if (b - a > th * 0.7) { o.s = Math.max(0, a); o.e = Math.min(segLen(s), b); } } }
+    dropLeaves();
+    // window boxes noted earlier
+    for (const m of marks) { const c = [(m.x0 + m.x1) / 2, (m.y0 + m.y1) / 2], l = Math.max(m.x1 - m.x0, m.y1 - m.y0), a = m.x1 - m.x0 > m.y1 - m.y0 ? 0 : 90; for (const s of S) { if (angDiff(angOf(s), a) > 15 || Math.abs(off(c, s)) > size * 0.014) continue; const k = pos(c, s), L = segLen(s); if (k < l / 2 - 4 || k > L - l / 2 + 4) continue; const o = ops.get(s); const j = o.find(q => q.k === 'w' && q.s < k + l / 2 + size * 0.02 && q.e > k - l / 2 - size * 0.02); if (j) { j.s = Math.max(0, Math.min(j.s, k - l / 2)); j.e = Math.min(L, Math.max(j.e, k + l / 2)); break; } if (o.some(q => q.s < k + l / 2 && q.e > k - l / 2)) break; o.push({ s: Math.max(0, k - l / 2), e: Math.min(L, k + l / 2), k: 'w' }); o.sort((p, q) => p.s - q.s); break; } }
+    // hollow walls: a window shows as extra lines between the two faces
+    if (wm.style === 'double') for (const s of S) {
+      const L = segLen(s), u = dirOf(s), o = ops.get(s), R = Math.max(1, Math.floor(th * 0.22)); let run = -1, miss = 0;
+      for (let d = 0; d <= L + 1; d++) { const x = s.a[0] + u[0] * d, y = s.a[1] + u[1] * d; let on = false; if (d <= L) for (let k = -R; k <= R && !on; k++) { const X = Math.round(x - u[1] * k), Y = Math.round(y + u[0] * k); on = !!ink[Y * W + X]; }
+        if (on) { if (run < 0) run = d; miss = 0; } else if (run >= 0 && ++miss > 3) { const e = d - miss; if (e - run > Math.max(th * 1.8, size * 0.025) && e - run < size * 0.3 && !o.some(q => q.s < e && q.e > run)) o.push({ s: run, e, k: 'w' }); run = -1; miss = 0; } } o.sort((p, q) => p.s - q.s); }
+    // benches, sofas and worktops drawn with two close lines: inside the building, "glazed" for most of their length or joined to nothing at one end
+    if (wm.style === 'double') { const X = S.flatMap(s => [s.a[0], s.b[0]]), Y = S.flatMap(s => [s.a[1], s.b[1]]), B = [Math.min(...X), Math.max(...X), Math.min(...Y), Math.max(...Y)], rim = p => Math.min(Math.abs(p[0] - B[0]), Math.abs(p[0] - B[1]), Math.abs(p[1] - B[2]), Math.abs(p[1] - B[3])) < th * 1.6, mid = s => [(s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2];
+      for (let go2 = true; go2;) { go2 = false; for (const s of S) { const L = segLen(s), o = ops.get(s), gl = o.reduce((n, q) => n + (q.k === 'w' ? q.e - q.s : 0), 0), loose = ['a', 'b'].filter(e => free(s, e, R0 * 1.6)).length; if (rim(mid(s)) && L > size * 0.05) continue; if (gl > L * 0.45 || (loose && L < size * 0.065 && !o.some(q => q.k === 'd')) || (loose === 2 && L < size * 0.12)) { S.splice(S.indexOf(s), 1); ops.delete(s); go2 = true; break; } } } }
+    // mostly gap and little wall: a stray mark stretched until it met something
+    if (!line) S = S.filter(s => { const L = segLen(s), gap = ops.get(s).reduce((n, o) => n + (o.k === 'w' ? 0 : o.e - o.s), 0), n = solidOn(s, 0, L); return n > gap * (slant(s) ? 1.2 : 0.22) && !(slant(s) && L < th * 4 && (free(s, 'a', R0) || free(s, 'b', R0))); });
+    S = tidy(S, ops, { size, th, line, R0, W, H });
+    return { walls: S.map(s => ({ a: s.a, b: s.b, ops: ops.get(s) || [] })), th: line ? 0 : th, style: wm.style, axis: ax, ink, wallPix };
+  }
+
+  // keep the building; drop the sheet border, dimension lines outside it and furniture inside it
+  function tidy(S, ops, { size, th, line, R0, W, H }) {
+    const touch = (s, t, R) => ['a', 'b'].some(e => Math.abs(off(s[e], t)) < R && pos(s[e], t) > -R && pos(s[e], t) < segLen(t) + R) || ['a', 'b'].some(e => Math.abs(off(t[e], s)) < R && pos(t[e], s) > -R && pos(t[e], s) < segLen(s) + R);
+    const crossIn = (s, t) => { const x = cross(s, t); return !!x && pos(x, s) > -1 && pos(x, s) < segLen(s) + 1 && pos(x, t) > -1 && pos(x, t) < segLen(t) + 1; };
+    const group = L => { const id = L.map((_, i) => i), f = i => id[i] === i ? i : (id[i] = f(id[i])); for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) if (touch(L[i], L[j], R0 * 1.5) || crossIn(L[i], L[j])) id[f(i)] = f(j); const m = new Map(); L.forEach((s, i) => { const k = f(i); if (!m.has(k)) m.set(k, []); m.get(k).push(s); }); return [...m.values()].map(w => { const xs = w.flatMap(s => [s.a[0], s.b[0]]), ys = w.flatMap(s => [s.a[1], s.b[1]]); return { w, len: w.reduce((n, s) => n + segLen(s), 0), x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) }; }); };
+    let G = group(S); const area = g => (g.x1 - g.x0) * (g.y1 - g.y0);
+    // a plain box round everything, joined to nothing, with a real plan inside
+    G = G.filter(g => !(g.w.length <= 6 && g.w.every(s => !(ops.get(s) || []).length) && G.some(k => k !== g && k.w.length >= 4 && area(k) > area(g) * 0.12 && k.x0 > g.x0 && k.x1 < g.x1 && k.y0 > g.y0 && k.y1 < g.y1) && g.x1 - g.x0 > W * 0.8 && g.y1 - g.y0 > H * 0.8));
+    if (!G.length) return []; G.sort((a, b) => b.len - a.len); const M = G[0], pad = size * 0.012, doors = g => g.w.some(s => (ops.get(s) || []).some(o => o.k !== 'g'));
+    const keep = G.filter(g => { if (g === M) return true; const inside = g.x0 > M.x0 - pad && g.x1 < M.x1 + pad && g.y0 > M.y0 - pad && g.y1 < M.y1 + pad, big = Math.max(g.x1 - g.x0, g.y1 - g.y0); if (!inside && !line && g.w.length >= 2 && big > size * 0.05 && g.w.some(s => segLen(s) > size * 0.03 && M.w.some(t => segLen(t) > size * 0.03 && angDiff(angOf(s), angOf(t)) < 3 && Math.abs(off(s.a, t)) < th && Math.min(...[s.a, s.b].flatMap(p => [t.a, t.b].map(q => hyp(p[0] - q[0], p[1] - q[1])))) < size * 0.14))) return true; if (!inside) return (g.w.length >= 4 && Math.min(g.x1 - g.x0, g.y1 - g.y0) > size * 0.08 && g.len > M.len * 0.12) || (doors(g) && g.w.length >= 2); if (g.w.length >= 3 && big < size * 0.17 && !doors(g)) return false; return big > size * (line ? 0.05 : 0.02) || doors(g); });
+    const out = keep.flatMap(g => g.w);
+    // nothing recognisable: one or two stray strokes are not a building
+    return out.length < 3 && !out.some(s => (ops.get(s) || []).length) && M.len < size * 0.5 ? [] : out;
+  }
+
+  // ---------- a sheet with several drawings on it ----------
+  // Boxes round each separate drawing: floor plans, elevations, sections. One drawing, or none that stand apart, gives an empty list.
+  function drawings(ink, W, H) {
+    const size = Math.max(W, H), m = unlettered(ink, W, H), { lab, list } = parts(m, W, H), frame = new Uint8Array(list.length); for (const p of list) if (p && p.w > W * 0.8 && p.h > H * 0.8 && p.n < p.w * p.h * 0.06) frame[p.id] = 1; for (let i = 0; i < m.length; i++) if (frame[lab[i]]) m[i] = 0;
+    const d = dist(m, W, H, 1), r = size * 0.008, fat = new Uint8Array(m.length); for (let i = 0; i < m.length; i++) fat[i] = d[i] <= r ? 1 : 0; let B = parts(fat, W, H).list.slice(1).map(p => ({ x0: p.x0, y0: p.y0, x1: p.x1, y1: p.y1 })).filter(p => Math.max(p.x1 - p.x0, p.y1 - p.y0) > size * 0.05);
+    const A = q => (q.x1 - q.x0) * (q.y1 - q.y0), lap = (p, q) => Math.max(0, Math.min(p.x1, q.x1) - Math.max(p.x0, q.x0)) * Math.max(0, Math.min(p.y1, q.y1) - Math.max(p.y0, q.y0));
+    for (let go = true; go;) { go = false; for (let i = 0; i < B.length && !go; i++) for (let j = i + 1; j < B.length; j++) if (lap(B[i], B[j]) > Math.min(A(B[i]), A(B[j])) * 0.12) { const p = B[i], q = B[j]; B.splice(j, 1); B[i] = { x0: Math.min(p.x0, q.x0), y0: Math.min(p.y0, q.y0), x1: Math.max(p.x1, q.x1), y1: Math.max(p.y1, q.y1) }; go = true; break; } }
+    const top = Math.max(0, ...B.map(A)); B = B.filter(q => A(q) > top * 0.22 && Math.min(q.x1 - q.x0, q.y1 - q.y0) > size * 0.12); if (B.length < 2) return [];
+    // room for the measurements round each one, but not into the next
+    const pad = size * 0.045; return B.map(q => { const o = { x0: q.x0 - pad, y0: q.y0 - pad, x1: q.x1 + pad, y1: q.y1 + pad, in: q }; for (const t of B) { if (t === q) continue; if (Math.min(q.y1, t.y1) > Math.max(q.y0, t.y0)) { if (t.x0 >= q.x1) o.x1 = Math.min(o.x1, (t.x0 + q.x1) / 2); if (t.x1 <= q.x0) o.x0 = Math.max(o.x0, (t.x1 + q.x0) / 2); } if (Math.min(q.x1, t.x1) > Math.max(q.x0, t.x0)) { if (t.y0 >= q.y1) o.y1 = Math.min(o.y1, (t.y0 + q.y1) / 2); if (t.y1 <= q.y0) o.y0 = Math.max(o.y0, (t.y1 + q.y0) / 2); } } o.x0 = Math.max(0, Math.round(o.x0)); o.y0 = Math.max(0, Math.round(o.y0)); o.x1 = Math.min(W, Math.round(o.x1)); o.y1 = Math.min(H, Math.round(o.y1)); return o; }).sort((a, b) => Math.abs(a.y0 - b.y0) > size * 0.1 ? a.y0 - b.y0 : a.x0 - b.x0);
+  }
+  // What the title near each drawing says it is. level: 0 basement, 1 ground, 2 the one above, and so on; null when it isn't a floor plan
+  function titles(boxes, words, size) {
+    const near = boxes.map(() => []); for (const w of words) { if (!/[a-z]{3}/i.test(w.text)) continue; const cx = (w.x0 + w.x1) / 2, cy = (w.y0 + w.y1) / 2; let b = -1, bd = size * 0.09; boxes.forEach((q, i) => { const t = q.in || q; if (cx < t.x0 || cx > t.x1) return; const d = cy > t.y1 - size * 0.02 ? Math.max(0, cy - t.y1) : cy < t.y0 ? (t.y0 - cy) * 1.6 : 1e9; if (d < bd) { bd = d; b = i; } }); if (b >= 0) near[b].push(w); }
+    return near.map(L => { const t = L.sort((p, q) => Math.abs(p.y0 - q.y0) > (p.y1 - p.y0) * 0.6 ? p.y0 - q.y0 : p.x0 - q.x0).map(w => w.text).join(' ').toLowerCase(), side = /elevation|section|perspective|detail|site plan|roof plan/.test(t), plan = !side && /plan|floor|storey|story|level|layout/.test(t); return { text: t, side, plan, level: !plan ? null : /basement|cellar|lower/.test(t) ? 0 : /second|2nd/.test(t) ? 2 : /third|3rd/.test(t) ? 3 : /fourth|4th/.test(t) ? 4 : /upper/.test(t) ? 2 : 1 + (/first|1st/.test(t) && near.some(k => k !== L && /ground/i.test(k.map(w => w.text).join(' '))) ? 1 : 0) }; });
+  }
+  // A section or elevation carries heights: numbers that grow steadily up the page. Lengths on a floor plan never do that.
+  function sideView(words) {
+    const P = []; for (const w of words) { const t = w.text.replace(/[^\d.,+\- ]/g, '').trim(); if (!w.vert && /^[+-]?\d{1,3}[.,]\s?\d{3}$/.test(t)) P.push([parseFloat(t.replace(/\s/g, '').replace(',', '.')), (w.y0 + w.y1) / 2]); } let best = 0;
+    for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) { const [a, y] = P[i], [b, z] = P[j]; if (Math.abs(a - b) < 1 || (a - b) * (z - y) <= 0) continue; const k = (b - a) / (z - y), tol = Math.abs(k) * Math.abs(z - y) * 0.03 + 0.12, L = new Set(P.filter(([v, q]) => Math.abs(a + k * (q - y) - v) < tol).map(q => q[0])); best = Math.max(best, L.size); }
+    return best >= 6 && best > new Set(P.map(q => q[0])).size * 0.55;
+  }
+
+  // ---------- lettering ----------
+  // Small marks standing in a row are lettering. Each row comes back with its box and direction, ready for the text reader.
+  function textLines(ink, W, H) {
+    const size = Math.max(W, H), { lab, list } = parts(ink, W, H), big = size * 0.05, C = list.slice(1).filter(p => Math.max(p.w, p.h) <= big * 1.6), main = C.filter(p => Math.max(p.w, p.h) >= Math.max(5, size * 0.0045) && p.n > 5), tiny = C.filter(p => !main.includes(p)), out = [];
+    const rows = (L, v) => { const [a0, a1, b0, b1, bh] = v ? ['y0', 'y1', 'x0', 'x1', 'w'] : ['x0', 'x1', 'y0', 'y1', 'h'], id = L.map((_, i) => i), f = i => id[i] === i ? i : (id[i] = f(id[i])), S = L.map((p, i) => [p, i]).sort((p, q) => p[0][a0] - q[0][a0]);
+      for (let i = 0; i < S.length; i++) for (let j = i + 1; j < S.length; j++) { const p = S[i][0], q = S[j][0], h = Math.max(p[bh], q[bh]), m = Math.min(p[bh], q[bh]); if (q[a0] - p[a1] > big) break; if (h > big) continue; const ov = Math.min(p[b1], q[b1]) - Math.max(p[b0], q[b0]) + 1; const g = q[a0] - p[a1], link = g <= h * 0.95 || (g < h * 2.3 && tiny.some(t => t[a0] > p[a1] && t[a1] < q[a0] && t[b0] > Math.min(p[b0], q[b0]) - h * 0.3 && t[b1] < Math.max(p[b1], q[b1]) + h * 0.3)); if (ov < m * 0.55 || !link || (h > m * 2.4 && m > 3 && Math.max(p.n, q.n) > Math.min(p.n, q.n) * 9)) continue; id[f(S[i][1])] = f(S[j][1]); }
+      const g = new Map(); L.forEach((p, i) => { const k = f(i); if (!g.has(k)) g.set(k, []); g.get(k).push(p); }); return [...g.values()]; };
+    const add = (g, v) => { const o = { vert: v, x0: Math.min(...g.map(p => p.x0)), y0: Math.min(...g.map(p => p.y0)), x1: Math.max(...g.map(p => p.x1)), y1: Math.max(...g.map(p => p.y1)), ids: new Set(g.map(p => p.id)) }, h = v ? o.x1 - o.x0 : o.y1 - o.y0, e = h * 0.45; if (h < 5) return; for (const t of tiny) if (t.x0 > o.x0 - e && t.x1 < o.x1 + e && t.y0 > o.y0 - e && t.y1 < o.y1 + e) o.ids.add(t.id); out.push(o); };
+    let left = []; for (const g of rows(main, false)) { if (g.length >= 3) add(g, false); else left.push(...g); }
+    let rest = []; for (const g of rows(left, true)) { if (g.length >= 3) add(g, true); else rest.push(...g); }
+    const pair = []; for (const g of rows(rest, false)) { if (g.length === 2) add(g, false); else pair.push(...g); }
+    for (const g of rows(pair, true)) if (g.length === 1 && g[0].w > g[0].h * 1.7 && g[0].w < big) add(g, false); else if (g.length === 2 || (g[0].h > g[0].w * 1.7 && g[0].n > g[0].h * g[0].w * 0.2)) add(g, true);
+    return { rows: out, lab };
+  }
+
+  // ---------- measurements ----------
+  // "12'-6\"", "3.50 m", "3500", "4.2 x 3.6 m", "1:100". Lengths come back in metres (m); plain numbers without a unit in n.
+  const UNIT = { mm: 0.001, cm: 0.01, m: 1, ft: 0.3048 };
+  function parseMeasure(text) {
+    let t = String(text || '').replace(/[’‘′`´°º]/g, "'").replace(/[”“″]/g, '"').replace(/''/g, '"').replace(/[–—]/g, '-').replace(/(\d)[oO](?=\d|\b)/g, '$10').trim();
+    let q = /(\d+)\s*\/\s*(\d+)\s*"\s*=\s*1\s*'/.exec(t); if (q) return { ratio: 12 * q[2] / q[1] };
+    q = /(?:^|[^\d/.:])1\s*:\s*(\d{2,4})(?![\d:/])/.exec(t); if (q && +q[1] >= 10) return { ratio: +q[1] };
+    const one = v => {
+      v = v.trim().replace(/^[[\]|lI!]\s?(?=\d)/, '1').replace(/^S(?=\s?m\b)/, '5').replace(/^B(?=\s?m\b)/, '8') /* a handwritten 1 often comes back as a bracket */.replace(/^[(~±=]+|[)=.,;]+$/g, '').trim(); let k;
+      // feet and inches with the marks worn off: 40 -o", 34 . 0", 16 0'. A slashed nought comes back as @, o or Q
+      if ((k = /^(\d{1,3})\s*'?(?:\s*[-.]\s*|\s+)([@oOQ]|\d{1,2})\s*["'*]+\.?$/.exec(v)) && !/^\d+\.\d/.test(v) && (/\d/.test(k[2]) ? +k[2] : 0) < 12) return { m: +k[1] * 0.3048 + (/\d/.test(k[2]) ? +k[2] : 0) * 0.0254, unit: 'ft' };
+      if ((k = /^(\d{1,3})\s*(?:'|ft\.?|feet|foot)\s*-?\s*(?:(\d{1,2})(?!\s*\/))?\s*(?:(\d{1,2})\s*\/\s*(\d{1,2}))?\s*(?:"|'|in\.?|inch(?:es)?)?$/i.exec(v))) return { m: +k[1] * 0.3048 + ((+k[2] || 0) + (k[3] ? k[3] / k[4] : 0)) * 0.0254, unit: 'ft' };
+      if ((k = /^(\d{1,3})\s*(?:"|in\.?|inch(?:es)?)$/i.exec(v))) return { m: k[1] * 0.0254, unit: 'ft' };
+      if ((k = /^(\d{1,5}(?:[.,]\d{1,3})?)\s*(mm|cm|m|mtrs?|met(?:er|re)s?)\.?$/i.exec(v))) { const u = /^mm$/i.test(k[2]) ? 'mm' : /^cm$/i.test(k[2]) ? 'cm' : 'm'; if (u === 'm' && /^\d{3,4}$/.test(k[1])) return { m: k[1] / 100, unit: u }; /* a lost decimal point: 449 m is 4.49 m */ return { m: parseFloat(k[1].replace(',', '.')) * UNIT[u], unit: u }; }
+      if ((k = /^(\d{1,2})\s?-\s?(\d{1,2})$/.exec(v)) && +k[2] < 12 && +k[1] > 2) return { m: +k[1] * 0.3048 + k[2] * 0.0254, unit: 'ft' }; // 12-6: feet and inches with the marks lost
+      if ((k = /^(\d{1,3}[.,]\d{1,3}|[1-9]\d{2,4})$/.exec(v))) return { n: parseFloat(k[1].replace(',', '.')), unit: null };
+      if ((k = /^(\d{1,2})$/.exec(v))) return { n: +k[1], unit: null, bare: true };
+      return null;
+    };
+    const two = t.split(/\s*[x×X*]\s*/); if (two.length > 2) return null; let a = one(two[0]), b = two.length > 1 ? one(two[1]) : null;
+    if (two.length > 1 && !a) { const k = /((?:\d[\d.,'"\s-]*)(?:mm|cm|m|ft|in)?)$/i.exec(two[0]); a = k && one(k[1]); } // "KITCHEN 12' x 10'"
+    if (two.length === 1) { if (!a || a.bare) return null; b = null; } else if (!a || !b) return null;
+    const L = b ? [a, b] : [a], unit = (L.find(v => v.unit) || {}).unit || null;
+    if (unit) { const m = L.map(v => v.m !== undefined ? v.m : v.n * UNIT[unit]); return m.every(v => v > 0) ? { m, unit } : null; }
+    return L.every(v => v.n > 0) ? { m: null, n: L.map(v => v.n), unit: null } : null;
+  }
+  // Every number votes for the scales it could mean, given the lines and walls near it; the scale most of them agree on wins.
+  function findScale({ walls, th = 0, words = [], width: W, height: H, ink, wallPix, pagePxPerM }) {
+    const size = Math.max(W, H), M = [], ratio = [], up = [], lev = []; for (const w of walls) { const a = angDiff(angOf(w), 90); if (a < 20) up.push(w); else if (a > 70) lev.push(w); }
+    for (const w of words) { const q = parseMeasure(w.text); if (!q) continue; if (q.ratio) ratio.push(q.ratio); else M.push({ w, q }); }
+    const xs = walls.flatMap(w => [w.a[0], w.b[0]]), ys = walls.flatMap(w => [w.a[1], w.b[1]]), span = walls.length ? Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) : size * 0.7;
+    const at = (w, v, ax) => { const [i, j] = ax ? [1, 0] : [0, 1], d = w.b[j] - w.a[j]; return Math.abs(d) < 1e-6 ? w.a[i] : w.a[i] + (w.b[i] - w.a[i]) * (v - w.a[j]) / d; }; // where an upright wall crosses the level of the text
+    const spans = (w, L) => { const [i, j] = L ? [1, 0] : [0, 1]; return Math.min(w.a[j], w.b[j]) - size * 0.004 <= Math.max(w.a[j], w.b[j]) && [Math.min(w.a[j], w.b[j]), Math.max(w.a[j], w.b[j])]; };
+    // ax 0: a length across the page; 1: up and down it. Returns [pixels, weight] pairs.
+    function lengths(w, ax) {
+      const o = [], c = [(w.x0 + w.x1) / 2, (w.y0 + w.y1) / 2], [i, j] = ax ? [1, 0] : [0, 1], ts = [w.x1 - w.x0, w.y1 - w.y0], h = Math.min(...ts), along = ts[i], P = ax ? lev : up, N = ax ? H : W, K = ax ? W : H;
+      const px = (a, b) => { a = Math.round(a); b = Math.round(b); return a >= 0 && b >= 0 && a < N && b < K ? (ax ? ink[a * W + b] : ink[b * W + a]) : 0; }, wp = (a, b) => wallPix && (ax ? wallPix[Math.round(a) * W + Math.round(b)] : wallPix[Math.round(b) * W + Math.round(a)]);
+      if (ink) { // the dimension line beside the number, from tick to tick
+        const seen = [];
+        for (let d = 0; d <= h * 3.4; d++) for (const sg of d ? [1, -1] : [1]) { const v = Math.round(c[j] + sg * d); if (v < 1 || v >= K - 1 || seen.some(q => Math.abs(q - v) < 5)) continue;
+          const inText = Math.abs(v - c[j]) < ts[j] * 0.6, run = (dir) => { let a = inText ? (dir > 0 ? (ax ? w.y1 : w.x1) : (ax ? w.y0 : w.x0)) : c[i], b = v, miss = 0, end = a, n = 0; const tk = []; const lim = inText ? h * 2.6 : 5; for (a = Math.round(a); a > 0 && a < N - 1; a += dir) { let f = -1; for (const q of [0, 1, -1, 2, -2]) if (px(a, b + q)) { f = b + q; break; } if (f < 0) { if (++miss > (n ? 5 : lim)) break; continue; } miss = 0; n++; b = f; end = a; let u = 0, l = 0; while (u < h && px(a, b - u - 1)) u++; while (l < h && px(a, b + l + 1)) l++; if (u + l >= Math.max(6, h * 0.42) && u >= 2 && l >= 2) { const last = tk[tk.length - 1]; if (last && Math.abs(last.e - a) <= 3) last.e = a; else tk.push({ s: a, e: a }); } } return { end, n, tk: tk.map(q => (q.s + q.e) / 2) }; };
+          const l = run(-1), r = run(1); if (l.n + r.n < Math.max(h * 1.5, along * 0.35) || Math.min(l.n, r.n) < 3) continue; seen.push(v); if (!inText && wp(c[i], v) && th) continue; const k = 1 - d / (h * 12);
+          const A = l.tk.length ? l.tk : [l.end], B = r.tk.length ? r.tk : [r.end]; o.push([B[0] - A[0], k]); if (l.tk.length || r.tk.length) o.push([r.end - l.end, k * 0.75]); if (B[1]) o.push([B[1] - A[0], k * 0.6]); if (A[1]) o.push([B[0] - A[1], k * 0.6]); }
+      }
+      const X = P.map(q => at(q, Math.max(spans(q, ax)[0], Math.min(spans(q, ax)[1], c[j])), ax)); // between any two walls the number sits midway between
+      for (let a = 0; a < X.length; a++) for (let b = 0; b < X.length; b++) { const s = X[b] - X[a]; if (X[a] >= c[i] || X[b] <= c[i] || s < size * 0.04) continue; const e = Math.abs(c[i] - (X[a] + X[b]) / 2) / s; if (e > 0.16) continue; for (const [t, k] of [[0, 1], [-th, 0.97], [th, 0.95]]) o.push([s + t, 0.72 * k * (1 - e)]); }
+      return o;
+    }
+    function room(w, ax) { const c = [(w.x0 + w.x1) / 2, (w.y0 + w.y1) / 2], [i, j] = ax ? [1, 0] : [0, 1]; let lo = -1e9, hi = 1e9; for (const q of ax ? lev : up) { const [a, b] = spans(q, ax); if (c[j] < a - 3 || c[j] > b + 3) continue; const x = at(q, c[j], ax); if (x < c[i]) lo = Math.max(lo, x); else hi = Math.min(hi, x); } return lo > -1e8 && hi < 1e8 ? hi - lo : 0; }
+    const doors = walls.flatMap(w => w.ops || []), wd = k => { const v = doors.filter(o => o.k === k && !o.pair && o.e - o.s > span * 0.022).map(o => o.e - o.s).sort((a, b) => a - b); return v.length ? v[v.length >> 1] : 0; }, door = wd('d') || wd('g');
+    const votes = M.map(({ w, q }) => { const V = q.m || q.n, o = []; // [pixels per unit, weight, which length]
+      if (V.length === 2) { const a = room(w, 0), b = room(w, 1); for (const [p, r, k] of [[0, 1, 0.9], [1, 0, 0.86]]) if (a && b) for (const t of [th, 0]) { const x = (a - t) / V[p], y = (b - t) / V[r]; if (Math.abs(Math.log(x / y)) < 0.09) o.push([Math.sqrt(x * y), k * 1.25 * (t ? 1 : 0.95)]); else { o.push([x, k * 0.4], [y, k * 0.4]); } } }
+      else { for (const [L, k] of lengths(w, w.vert ? 1 : 0)) o.push([L / V[0], k]); if (!w.vert) for (const [L, k] of lengths(w, 1)) o.push([L / V[0], k * 0.8]); for (const ax of [0, 1]) { const r = room(w, ax); if (r) o.push([(r - th) / V[0], 0.35]); } }
+      return { o: o.filter(v => v[0] > 0 && isFinite(v[0])), free: !q.m, n: V }; });
+    const free = votes.some(v => v.free), likely = s => { const b = span / s; if (b < 1.5 || b > 400) return 0; let k = b < 3 || b > 150 ? 0.7 : 1; if (door) { const d = Math.abs(Math.log(door / s / 0.9)); k *= d < 0.4 ? 1 : d < 0.75 ? 0.8 : 0.45; } return k; };
+    let best = null;
+    for (const u of free ? ['mm', 'cm', 'm', 'ft'] : ['m']) {
+      const f = v => v.free ? 1 / UNIT[u] : 1, nice = !free ? 1 : votes.filter(v => v.free).every(v => v.n.every(n => u === 'mm' ? n >= 300 : u === 'cm' ? n >= 30 && n < 3000 : n < 100)) ? 1.05 : 0.6;
+      for (const v of votes) for (const [r] of v.o) { const s = r * f(v), L = likely(s); if (!L) continue; let sc = 0, n = 0; for (const q of votes) { let m = 0; for (const [x, k] of q.o) m = Math.max(m, k * (1 - Math.abs(Math.log(x * f(q) / s)) / 0.035)); if (m > 0.3) { sc += m; n++; } } const g = sc * L * nice; if (!best || g > best.g) best = { g, sc, n, s, f }; }
+    }
+    if (best && (best.n > 1 && best.sc >= 1.5 || best.g >= (best.n > 1 ? 1 : votes.some(v => !v.free && v.o.some(([x]) => Math.abs(Math.log(x / best.s)) < 0.02)) ? 0.62 : 0.74))) { let a = 0, b = 0; for (const q of votes) { let m = 0, l = 0; for (const [x, k] of q.o) { const e = Math.log(x * best.f(q) / best.s), v = k * (1 - Math.abs(e) / 0.035); if (v > m) { m = v; l = e; } } if (m > 0.3) { a += l * m; b += m; } } return { ppm: best.s * Math.exp(b ? a / b : 0), from: 'read', reads: best.n }; }
+    if (ratio.length && pagePxPerM) return { ppm: pagePxPerM / ratio[0], from: 'read', reads: 1 };
+    if (door) return { ppm: door / 0.9, from: 'doors', reads: 0 };
+    return { ppm: Math.max(1, span / 10), from: 'guess', reads: 0 };
+  }
+
+  // ---------- furniture ----------
+  // Pieces drawn as clear boxes, inside the building and clear of the doors. What each one is comes from its size and the wall behind it.
+  // A flight of stairs: a ladder of level or upright lines, evenly spaced about a step apart. up: which way it climbs, from the UP or DN beside it
+  function stairs({ walls, ink, ppm, width: W, height: H, words = [] }) {
+    if (!walls.length || !(ppm > 0) || !ink) return []; const X = walls.flatMap(w => [w.a[0], w.b[0]]), Y = walls.flatMap(w => [w.a[1], w.b[1]]), B = [[Math.min(...X), Math.max(...X)], [Math.min(...Y), Math.max(...Y)]], out = [], pale = ink.pale || ink;
+    for (let o = 0; o < 2; o++) { // o = 0: level treads, stacked down the page
+      const [a0, a1] = B[o], [b0, b1] = B[1 - o], at = (a, b) => pale[o ? a * W + b : b * W + a], lo = ppm * 0.6, hi = ppm * 1.9, L = [];
+      for (let b = Math.max(1, b0 | 0); b < b1; b++) for (let a = Math.max(0, a0 | 0); a < a1;) { if (!at(a, b)) { a++; continue; } let e = a, gap = 0, z = a; while (e < a1 && gap <= 2) { if (at(e, b)) { z = e; gap = 0; } else gap++; e++; } if (z - a > lo && z - a < hi) { const p = L.find(q => q.b1 >= b - 2 && Math.abs(q.a - a) < ppm * 0.15 && Math.abs(q.z - z) < ppm * 0.15); if (p) p.b1 = b; else L.push({ a, z, b0: b, b1: b }); } a = e; }
+      const T = L.filter(t => t.b1 - t.b0 < ppm * 0.12).map(t => ({ ...t, b: (t.b0 + t.b1) / 2 })), used = new Set();
+      for (const s of T) { if (used.has(s)) continue; const run = [s]; let step = 0; for (const t of T) { const q = run[run.length - 1], g = t.b - q.b; if (g < ppm * 0.15 || g > ppm * 0.42 || Math.abs(t.a - s.a) > ppm * 0.2 || Math.abs(t.z - s.z) > ppm * 0.2) continue; if (step && Math.abs(g - step) > step * 0.3) continue; step = step ? (step * (run.length - 1) + g) / run.length : g; run.push(t); }
+        if (run.length < 6) continue; run.forEach(t => used.add(t)); const p = Math.min(...run.map(t => t.a)), q = Math.max(...run.map(t => t.z)), r = run[0].b, e = run[run.length - 1].b; out.push(o ? { x: r, y: p, w: e - r, h: q - p, long: 1 } : { x: p, y: r, w: q - p, h: e - r, long: 0 }); } }
+    const A = q => q.w * q.h; out.sort((p, q) => A(q) - A(p)); return out.filter((q, i) => !out.slice(0, i).some(p => Math.min(p.x + p.w, q.x + q.w) > Math.max(p.x, q.x) && Math.min(p.y + p.h, q.y + q.h) > Math.max(p.y, q.y))).slice(0, 6).map(q => {
+      let up = q.long ? 'e' : 'n', dn = false, bd = ppm * 1.6; for (const w of words) { const u = /^\W*up\W*$/i.test(w.text), d = /^\W*(dn|down)\W*$/i.test(w.text); if (!u && !d) continue; const cx = (w.x0 + w.x1) / 2, cy = (w.y0 + w.y1) / 2, gap = hyp(Math.max(q.x - cx, cx - q.x - q.w, 0), Math.max(q.y - cy, cy - q.y - q.h, 0)); if (gap > bd) continue; bd = gap; dn = d; const start = q.long ? cx < q.x + q.w / 2 : cy < q.y + q.h / 2; up = q.long ? (start === u ? 'e' : 'w') : (start === u ? 's' : 'n'); }
+      return { x: Math.round(q.x), y: Math.round(q.y), w: Math.round(q.w), h: Math.round(q.h), up, dn }; });
+  }
+
+  function furniture({ walls, ink, th = 0, ppm, width: W, height: H, words = [], stairs: ST = [] }) {
+    if (!walls.length || !(ppm > 0) || !ink) return []; const letters = unlettered(ink, W, H), pale = (ink.pale || ink).slice(); { const gone = new Uint8Array(pale.length); let any = 0; for (let i = 0; i < gone.length; i++) if (ink[i] && !letters[i]) { gone[i] = 1; any = 1; } if (any) { const d = dist(gone, W, H, 1); for (let i = 0; i < gone.length; i++) if (d[i] < 2.5 && !letters[i]) pale[i] = 0; } } for (const s of ST) for (let y = Math.max(0, s.y - 3); y <= Math.min(H - 1, s.y + s.h + 3); y++) for (let x = Math.max(0, s.x - 3); x <= Math.min(W - 1, s.x + s.w + 3); x++) pale[y * W + x] = 0;
+    const m = new Uint8Array(W * H), half = Math.max(th / 2 + 2, ppm * 0.05, 4), xs = walls.flatMap(w => [w.a[0], w.b[0]]), ys = walls.flatMap(w => [w.a[1], w.b[1]]), X0 = Math.min(...xs), X1 = Math.max(...xs), Y0 = Math.min(...ys), Y1 = Math.max(...ys);
+    for (let y = Math.max(0, Y0 | 0); y < Math.min(H, Y1); y++) for (let x = Math.max(0, X0 | 0); x < Math.min(W, X1); x++) m[y * W + x] = pale[y * W + x];
+    const wipe = (x0, y0, x1, y1, f) => { for (let y = Math.max(0, Math.floor(y0)); y <= Math.min(H - 1, y1); y++) for (let x = Math.max(0, Math.floor(x0)); x <= Math.min(W - 1, x1); x++) if (f(x, y)) m[y * W + x] = 0; }, keep = [];
+    for (const w of walls) { const L = segLen(w), u = dirOf(w); wipe(Math.min(w.a[0], w.b[0]) - half, Math.min(w.a[1], w.b[1]) - half, Math.max(w.a[0], w.b[0]) + half, Math.max(w.a[1], w.b[1]) + half, (x, y) => Math.abs(off([x, y], w)) <= half && pos([x, y], w) > -half && pos([x, y], w) < L + half);
+      for (const o of w.ops || []) if (o.k !== 'w') { const g = o.e - o.s, mid = (o.s + o.e) / 2, c = [w.a[0] + u[0] * mid, w.a[1] + u[1] * mid]; keep.push({ c, g }); if (o.k !== 'd') continue; for (const h of o.pair ? [o.s, o.e] : [o.hinge ? o.e : o.s]) { const r = (o.pair ? g / 2 : g) * 1.13, q = [w.a[0] + u[0] * h, w.a[1] + u[1] * h], sd = o.side < 0 ? -1 : 1; wipe(q[0] - r, q[1] - r, q[0] + r, q[1] + r, (x, y) => hyp(x - q[0], y - q[1]) <= r && off([x, y], w) * sd > -half && Math.abs(pos([x, y], w) - mid) < g * 0.65); } } }
+    const near = (x0, y0, x1, y1) => { const o = {}; for (const w of walls) { const lv = Math.abs(w.b[1] - w.a[1]) < Math.abs(w.b[0] - w.a[0]), [i, j] = lv ? [0, 1] : [1, 0], lo = Math.min(w.a[i], w.b[i]), hi = Math.max(w.a[i], w.b[i]), a = lv ? x0 : y0, b = lv ? x1 : y1; if (Math.min(hi, b) - Math.max(lo, a) < (b - a) * 0.6) continue; const v = (w.a[j] + w.b[j]) / 2, r = half + ppm * 0.2; if (lv) { if (Math.abs(y0 - v) < r) o.n = 1; if (Math.abs(y1 - v) < r) o.s = 1; } else { if (Math.abs(x0 - v) < r) o.w = 1; if (Math.abs(x1 - v) < r) o.e = 1; } } return o; };
+    // straight strokes, level and upright, allowing for a little wander
+    const lines = [[], []], tol = Math.max(1, Math.round(ppm * 0.02)), jump = Math.max(2, Math.round(ppm * 0.03)), any = new Uint8Array(m.length); { const d = dist(m, W, H, 1); for (let i = 0; i < m.length; i++) any[i] = d[i] <= tol ? 1 : 0; }
+    for (let o = 0; o < 2; o++) { const A = o ? H : W, B = o ? W : H, on = (a, b) => any[o ? a * W + b : b * W + a], raw = []; for (let b = 1; b < B - 1; b++) for (let a = 0; a < A;) { if (!on(a, b)) { a++; continue; } let e = a, last = a; while (e < A && e - last <= jump) { if (on(e, b)) last = e; e++; } if (last - a > ppm * 0.33) raw.push([b, a, last]); a = last + jump + 1; }
+      raw.sort((p, q) => (q[2] - q[1]) - (p[2] - p[1])); const grid = new Map(); for (const q of raw) { let dup = false; for (let b = q[0] - tol * 2 - 1; b <= q[0] + tol * 2 + 1 && !dup; b++) for (const t of grid.get(b) || []) if (Math.min(q[2], t[2]) - Math.max(q[1], t[1]) > (q[2] - q[1]) * 0.8 && (q[2] - q[1]) > (t[2] - t[1]) * 0.6) { dup = true; break; } if (dup) continue; if (!grid.has(q[0])) grid.set(q[0], []); grid.get(q[0]).push(q); lines[o].push(q); if (lines[o].length > 500) break; } }
+    const cover = (o, b, a0, a1) => { let best = 0; for (let k = -tol; k <= tol; k++) { let n = 0, t = 0; for (let a = Math.round(a0); a <= a1; a++) { t++; const B = Math.round(b) + k; if (B >= 0 && any[o ? a * W + B : B * W + a]) n++; } best = Math.max(best, t ? n / t : 0); } return best; };
+    // a box: two facing strokes of the same length, or a stroke facing a wall, joined up at both ends by strokes or walls
+    const C = [], slip = ppm * 0.13, add = (x0, y0, x1, y1) => { const w = (x1 - x0) / ppm, h = (y1 - y0) / ppm, lo = Math.min(w, h), hi = Math.max(w, h); if (lo < 0.35 || hi > 3.4 || hi < 0.55 || lo > 2.3) return; const ww = near(x0, y0, x1, y1), f = { n: cover(0, y0, x0, x1), s: cover(0, y1, x0, x1), w: cover(1, x0, y0, y1), e: cover(1, x1, y0, y1) }, ink4 = ['n', 's', 'w', 'e'].filter(k => f[k] > 0.8); if (ink4.length < 2 || !['n', 's', 'w', 'e'].every(k => f[k] > 0.8 || ww[k]) || Object.keys(ww).length > 2) return; C.push({ x: x0, y: y0, w: x1 - x0, h: y1 - y0, ww }); };
+    for (let o = 0; o < 2; o++) { const L = lines[o].slice().sort((p, q) => p[0] - q[0]), put = (b0, b1, a0, a1) => o ? add(b0, a0, b1, a1) : add(a0, b0, a1, b1);
+      for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length && L[j][0] - L[i][0] < ppm * 3.5; j++) { const p = L[i], q = L[j]; if (Math.abs(p[1] - q[1]) < slip && Math.abs(p[2] - q[2]) < slip) put(p[0], q[0], (p[1] + q[1]) / 2, (p[2] + q[2]) / 2); }
+      for (const w of walls) { const lv = Math.abs(w.b[1] - w.a[1]) < Math.abs(w.b[0] - w.a[0]); if (lv === !!o) continue; const v = (w.a[o ? 0 : 1] + w.b[o ? 0 : 1]) / 2, lo = Math.min(w.a[o ? 1 : 0], w.b[o ? 1 : 0]) - half, hi = Math.max(w.a[o ? 1 : 0], w.b[o ? 1 : 0]) + half; for (const p of L) { const g = p[0] - v; if (Math.abs(g) < half + ppm * 0.3 || Math.abs(g) > ppm * 2.4 || p[1] < lo || p[2] > hi) continue; g > 0 ? put(v + half, p[0], p[1], p[2]) : put(p[0], v - half, p[1], p[2]); } } }
+    // blobs too: the outline of a hand-drawn piece is rarely straight enough for the above
+    { const { lab, list } = parts(m, W, H), e = Math.max(3, Math.round(ppm * 0.07)); for (const p of list) { if (!p || Math.max(p.w, p.h) < ppm * 0.55 || Math.max(p.w, p.h) > ppm * 3.4) continue; const ww = near(p.x0, p.y0, p.x1, p.y1), f = { n: 0, s: 0, w: 0, e: 0 }; for (let x = p.x0; x <= p.x1; x++) for (const [k, y0, d] of [['n', p.y0, 1], ['s', p.y1, -1]]) for (let q = 0; q <= e; q++) { const Y = y0 + d * q; if (Y >= 0 && Y < H && lab[Y * W + x] === p.id) { f[k] += 1 / p.w; break; } } for (let y = p.y0; y <= p.y1; y++) for (const [k, x0, d] of [['w', p.x0, 1], ['e', p.x1, -1]]) for (let q = 0; q <= e; q++) { const X = x0 + d * q; if (X >= 0 && X < W && lab[y * W + X] === p.id) { f[k] += 1 / p.h; break; } }
+      if (Object.values(f).filter(v => v > 0.74).length >= 2 && ['n', 's', 'w', 'e'].every(k => f[k] > 0.74 || ww[k])) C.push({ x: p.x0, y: p.y0, w: p.w, h: p.h, ww }); } }
+    const A = q => q.w * q.h, over = (q, o) => Math.max(0, Math.min(q.x + q.w, o.x + o.w) - Math.max(q.x, o.x)) * Math.max(0, Math.min(q.y + q.h, o.y + o.h) - Math.max(q.y, o.y)), g = ppm * 0.18; let P = C.filter(q => Math.min(q.w, q.h) >= ppm * 0.35 && Math.min(q.w, q.h) <= ppm * 2.3 && !keep.some(d => hyp(Math.max(q.x - d.c[0], d.c[0] - q.x - q.w, 0), Math.max(q.y - d.c[1], d.c[1] - q.y - q.h, 0)) < d.g * 0.42 + ppm * 0.12)).sort((a, b) => A(b) - A(a));
+    P = P.filter(q => !(A(q) > ppm * ppm * 1.8 && P.some(o => o.x > q.x + g && o.y > q.y + g && o.x + o.w < q.x + q.w - g && o.y + o.h < q.y + q.h - g && A(o) > ppm * ppm * 0.35))); // a rug, with a table on it
+    const pick = []; for (const q of P) if (!pick.some(o => over(q, o) > A(q) * 0.25)) pick.push(q);
+    // the name of the room a piece stands in: the nearest label with no wall in between
+    const names = words.map(w => ({ k: (/kitch|pantry|util/i.test(w.text) && 'kitchen') || (/bath|\bwc\b|w\.c|toilet|shower|\bwash/i.test(w.text) && 'bath') || (/bed\s?r|\bbed\b|master/i.test(w.text) && 'bed') || (/offic|study|meet|conf|class/i.test(w.text) && 'office') || (/living|lounge|family|dining|hall|sitting/i.test(w.text) && 'living'), c: [(w.x0 + w.x1) / 2, (w.y0 + w.y1) / 2] })).filter(n => n.k);
+    const room = c => { let b = null, bd = 1e9; for (const n of names) { const d = hyp(n.c[0] - c[0], n.c[1] - c[1]); if (d < bd && !walls.some(w => { const s = (p, q, t) => (q[0] - p[0]) * (t[1] - p[1]) - (q[1] - p[1]) * (t[0] - p[0]); return s(w.a, w.b, c) * s(w.a, w.b, n.c) < 0 && s(c, n.c, w.a) * s(c, n.c, w.b) < 0; })) { bd = d; b = n.k; } } return b; };
+    const treads = q => { const o = q.w > q.h ? 1 : 0, L = lines[o].filter(l => o ? l[0] > q.x - 2 && l[0] < q.x + q.w + 2 && Math.min(l[2], q.y + q.h) - Math.max(l[1], q.y) > q.h * 0.55 : l[0] > q.y - 2 && l[0] < q.y + q.h + 2 && Math.min(l[2], q.x + q.w) - Math.max(l[1], q.x) > q.w * 0.55); return L.length >= 7; }; // a flight of stairs
+    return pick.filter(q => !treads(q)).slice(0, 60).map(p => {
+      const w = p.w / ppm, h = p.h / ppm, lo = Math.min(w, h), hi = Math.max(w, h), ww = p.ww;
+      const long = w >= h ? ['n', 's'] : ['w', 'e'], short = w >= h ? ['w', 'e'] : ['n', 's'], back = long.find(k => ww[k]), OP = { n: 's', s: 'n', e: 'w', w: 'e' }; let kind = 'table', face = w >= h ? 's' : 'e';
+      const rm = room([p.x + p.w / 2, p.y + p.h / 2]); if (lo >= (rm === 'bed' ? 0.8 : 1.05) && rm !== 'bath' && rm !== 'kitchen' && rm !== 'office' && lo <= 2.3 && hi >= 1.85 && hi <= 2.45 && (lo >= 1.15 || short.some(k => ww[k]))) { kind = 'bed'; const b = short.find(k => ww[k]) || back; face = b && short.includes(b) ? OP[b] : short[1]; if (lo > 1.7 && back && !short.some(k => ww[k])) face = OP[back]; }
+      else if (back && lo <= 0.72 && hi >= 0.7) { kind = 'cupboard'; face = OP[back]; } else if (back && lo > 0.72 && lo <= 1.1 && hi >= 1.3) { kind = 'sofa'; face = OP[back]; } else if (lo < 0.62 && hi < 0.75) kind = 'box';
+      if (kind === 'cupboard') kind = rm === 'kitchen' || rm === 'living' ? 'worktop' : rm === 'office' ? 'table' : rm === 'bath' ? 'box' : kind; if (rm === 'bath' || (rm === 'kitchen' && kind === 'sofa')) kind = rm === 'bath' ? 'box' : 'worktop'; if (rm === 'office' && kind === 'sofa') kind = 'table';
+      return { x: Math.round(p.x), y: Math.round(p.y), w: Math.round(p.w), h: Math.round(p.h), kind, face };
+    });
+  }
+
+  // In a sketch the furniture is drawn with the same line as the walls: small boxes without a door are pieces, not rooms.
+  function furnish(o) {
+    // openings far too narrow to walk or look through are flaws in the drawing, or where a piece touches the wall
+    const { ppm } = o, walls = o.walls.map(w => ({ ...w, ops: (w.ops || []).filter(q => q.e - q.s > ppm * (q.k === 'w' ? 0.3 : q.k === 'd' || o.style !== 'line' ? 0.45 : 0)) })); if (o.style !== 'line') return { walls, items: furniture({ ...o, walls }) };
+    const X = walls.flatMap(w => [w.a[0], w.b[0]]), Y = walls.flatMap(w => [w.a[1], w.b[1]]), B = [Math.min(...X), Math.max(...X), Math.min(...Y), Math.max(...Y)], r = ppm * 0.22, rim = w => [[0, 0], [0, 1], [1, 2], [1, 3]].some(([i, k]) => Math.abs(w.a[i] - B[k]) < 3 + ppm * 0.05 && Math.abs(w.b[i] - B[k]) < 3 + ppm * 0.05);
+    const loose = walls.filter(w => !(w.ops || []).some(o => o.k === 'd' && o.e - o.s > ppm * 0.55) && segLen(w) < ppm * 2.7 && !rim(w)), items = furniture({ ...o, walls: walls.filter(w => !loose.includes(w)) });
+    const on = (w, q) => { const lv = Math.abs(w.b[1] - w.a[1]) < Math.abs(w.b[0] - w.a[0]), [i, j] = lv ? [0, 1] : [1, 0], [p0, p1, s0, s1] = lv ? [q.x, q.x + q.w, q.y, q.y + q.h] : [q.y, q.y + q.h, q.x, q.x + q.w], v = (w.a[j] + w.b[j]) / 2, lo = Math.min(w.a[i], w.b[i]), hi = Math.max(w.a[i], w.b[i]); if (v < s0 - r || v > s1 + r) return false; { const solid = segLen(w) - (w.ops || []).reduce((n, o) => n + o.e - o.s, 0), inn = Math.min(hi, p1 + r) - Math.max(lo, p0 - r); return inn > 0 && inn > solid * 0.55; } };
+    return { walls: walls.filter(w => !loose.includes(w) || !items.some(q => on(w, q))), items };
+  }
+
+  const api = { read, stairs, drawings, titles, sideView, furniture, furnish, textLines, parseMeasure, findScale,flatten, quad, invert3, apply3, inkOf, DIM, _: { parts, strokes, dist, segLen, off, pos, angOf, angDiff, cross } };
+  root.MapRead = api; if (typeof module !== 'undefined') module.exports = api;
+})(typeof window !== 'undefined' ? window : globalThis);

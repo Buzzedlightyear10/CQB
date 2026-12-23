@@ -1,0 +1,62 @@
+// Opens drawings (pictures and PDFs) and reads the lettering on them. The PDF and text readers are large, so they are
+// separate files in mk/, fetched from this site the first time they are needed and then kept for offline use.
+(function () {
+  const BASE = new URL('mk/', location.href).href, FILES = ['pdf.min.js', 'pdf.worker.min.js', 'tesseract.min.js', 'worker.min.js', 'tesseract-core-simd-lstm.wasm.js', 'eng.traineddata.gz'];
+  const loaded = {}; // file -> promise
+  function script(f) { return loaded[f] || (loaded[f] = new Promise((ok, no) => { const s = document.createElement('script'); s.src = BASE + f; s.onload = ok; s.onerror = () => { delete loaded[f]; s.remove(); no(new Error('offline')); }; document.head.appendChild(s); })); }
+  // makes sure a reader file is really there before anything waits on it: a worker that can't fetch its parts never answers
+  async function have(f) {
+    let c = null; try { if ('caches' in window) c = await caches.open('cqb-mapkit-v1'); if (c && await c.match(BASE + f)) return; } catch (e) { c = null; }
+    const stop = new AbortController(), t = setTimeout(() => stop.abort(), 60000); try { const r = await fetch(BASE + f, { signal: stop.signal }); if (!r.ok) throw 0; const b = await r.blob(); if (c) await c.put(BASE + f, new Response(b, { headers: r.headers })).catch(() => { }); } catch (e) { throw new Error('offline'); } finally { clearTimeout(t); }
+  }
+  const canvas = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; };
+  const pixels = c => c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height);
+
+  const MAXPX = 2800; // the sharpest copy kept while reading; bigger pictures are scaled down as they are opened
+  async function picture(file) {
+    let im; const url = URL.createObjectURL(file);
+    try { im = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('type')); i.src = url; }); const w = im.naturalWidth || 1200, h = im.naturalHeight || 900, k = Math.min(1, MAXPX / Math.max(w, h)), c = canvas(w * k, h * k), g = c.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height); return c; }
+    finally { URL.revokeObjectURL(url); }
+  }
+  // one page of a PDF, with the words the file itself carries
+  async function pdf(file) {
+    await Promise.all(FILES.slice(0, 2).map(have)); await script('pdf.min.js'); const L = window.pdfjsLib; L.GlobalWorkerOptions.workerSrc = BASE + 'pdf.worker.min.js';
+    const doc = await L.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
+    return { pages: doc.numPages, close: () => doc.destroy(), async page(n) {
+      const p = await doc.getPage(n), v1 = p.getViewport({ scale: 1 }), k = Math.min(8, MAXPX / Math.max(v1.width, v1.height)), v = p.getViewport({ scale: k }), c = canvas(v.width, v.height), g = c.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); await p.render({ canvasContext: g, viewport: v }).promise;
+      const words = []; for (const t of (await p.getTextContent()).items) { if (!t.str || !t.str.trim()) continue; const m = L.Util.transform(v.transform, t.transform), h = Math.hypot(m[2], m[3]) || 8, w = t.width * k, a = Math.atan2(m[1], m[0]), ux = Math.cos(a), uy = Math.sin(a), P = [[0, 0], [w, 0], [0, -h * 0.75], [w, -h * 0.75]].map(([x, y]) => [m[4] + ux * x - uy * y, m[5] + uy * x + ux * y]), X = P.map(q => q[0]), Y = P.map(q => q[1]); words.push({ text: t.str, x0: Math.min(...X), y0: Math.min(...Y), x1: Math.max(...X), y1: Math.max(...Y), vert: Math.abs(uy) > 0.7 }); }
+      return { canvas: c, words: glue(words), pagePxPerM: k * 72 / 0.0254 };
+    } };
+  }
+  // some PDFs store a number as separate pieces: put neighbours on one line back together
+  function glue(W) {
+    const o = []; for (const w of W) { const p = o[o.length - 1]; if (p && p.vert === w.vert) { const h = w.vert ? w.x1 - w.x0 : w.y1 - w.y0, same = w.vert ? Math.abs(p.x0 - w.x0) < h * 0.3 : Math.abs(p.y0 - w.y0) < h * 0.3, gap = w.vert ? Math.min(Math.abs(p.y0 - w.y1), Math.abs(w.y0 - p.y1)) : w.x0 - p.x1; if (same && gap > -h * 0.3 && gap < h * 0.55) { p.text += (gap > h * 0.18 ? ' ' : '') + w.text; p.x0 = Math.min(p.x0, w.x0); p.x1 = Math.max(p.x1, w.x1); p.y0 = Math.min(p.y0, w.y0); p.y1 = Math.max(p.y1, w.y1); continue; } } o.push({ ...w }); } return o;
+  }
+
+  // ---------- lettering in pictures ----------
+  let reader = null;
+  function getReader() {
+    return reader || (reader = (async () => { await Promise.all(FILES.slice(2).map(have)); await script('tesseract.min.js'); const w = await window.Tesseract.createWorker('eng', 1, { workerPath: BASE + 'worker.min.js', corePath: BASE + 'tesseract-core-simd-lstm.wasm.js', langPath: BASE.replace(/\/$/, ''), cacheMethod: 'none', workerBlobURL: false }); await w.setParameters({ tessedit_pageseg_mode: '7', load_system_dawg: '0', load_freq_dawg: '0' }); return w; })().catch(e => { reader = null; throw e; }));
+  }
+  async function closeReader() { const r = reader; reader = null; if (r) try { (await r).terminate(); } catch (e) { } }
+  // src: the sharp copy. small: its size when the walls were read, with the ink found there. Coordinates come back in the small size.
+  async function words(src, small, { onStep, stopped } = {}) {
+    const { ink, w: W, h: H } = small, { rows, lab } = window.MapRead.textLines(ink, W, H), k = src.width / W, out = []; if (!rows.length) return out;
+    // rows most like measurements first: outside the plan's middle or with several marks; a crowded sheet is capped
+    const list = rows.sort((a, b) => b.ids.size - a.ids.size).slice(0, 140), R = await getReader(), g0 = src.getContext('2d', { willReadFrequently: true });
+    for (const [n, r] of list.entries()) {
+      if (stopped && stopped()) break; if (onStep) onStep(n / list.length);
+      const h = (r.vert ? r.x1 - r.x0 : r.y1 - r.y0) + 1, pad = Math.max(2, Math.round(h * 0.25)), x0 = Math.max(0, r.x0 - pad), y0 = Math.max(0, r.y0 - pad), x1 = Math.min(W - 1, r.x1 + pad), y1 = Math.min(H - 1, r.y1 + pad), sw = Math.max(1, Math.round((x1 - x0 + 1) * k)), sh = Math.max(1, Math.round((y1 - y0 + 1) * k)), im = g0.getImageData(Math.round(x0 * k), Math.round(y0 * k), sw, sh), d = im.data;
+      // dark lettering on white, with every other line on the drawing left out
+      let lo = 255, hi = 0; const L = new Float32Array(sw * sh); for (let i = 0; i < L.length; i++) { let v = d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11; if (ink.dark) v = 255 - v; L[i] = v; if (v < lo) lo = v; if (v > hi) hi = v; }
+      for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) { const cx = Math.round(x0 + x / k), cy = Math.round(y0 + y / k); let mine = false, other = false; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const X = cx + a, Y = cy + b, l = X >= 0 && Y >= 0 && X < W && Y < H ? lab[Y * W + X] : 0; if (l) { if (r.ids.has(l)) mine = true; else other = true; } } const on = mine || !other; const i = y * sw + x, v = on ? Math.max(0, Math.min(255, (L[i] - lo) / Math.max(30, (hi - lo) * 0.86) * 255)) : 255; d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = v; d[i * 4 + 3] = 255; }
+      const c = canvas(sw, sh); c.getContext('2d').putImageData(im, 0, 0); const z = 36 / (h * k), M = 16, tw = (r.vert ? sh : sw) * z, t = canvas(tw + M * 2, (r.vert ? sw : sh) * z + M * 2), g = t.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, t.width, t.height); g.imageSmoothingQuality = 'high'; g.translate(M, M); if (r.vert) { g.translate(sh * z, 0); g.rotate(Math.PI / 2); } g.drawImage(c, 0, 0, sw * z, sh * z);
+      const q = (await R.recognize(t)).data; out.push({ text: q.text.trim(), conf: q.confidence, x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1, vert: r.vert });
+    }
+    return out;
+  }
+
+  // Keep the readers for offline use. They sit in their own store, so updating the course doesn't fetch them again.
+  async function keep() { if (!('caches' in window) || !/^https?:/.test(location.protocol)) return; try { const c = await caches.open('cqb-mapkit-v1'); for (const f of FILES) if (!(await c.match(BASE + f))) { const r = await fetch(BASE + f); if (r.ok) await c.put(BASE + f, r); } } catch (e) { } }
+  window.MapKit = { picture, pdf, words, keep, closeReader, canvas, pixels };
+})();

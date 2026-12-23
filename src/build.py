@@ -206,7 +206,7 @@ data['langs'] = LANGS
 html = open('template.html').read()
 for k, v in fonts.items(): html = html.replace(k, _b64(v))
 # Emblem artwork: each art-<name>.webp becomes the CSS variable --art-<name>.
-html = html.replace('__THEME__', open('theme.css').read())
+html = html.replace('__THEME__', open('theme.css').read() + open('map.css').read())
 html = html.replace('__ART__', ''.join(f'  --art-{p[4:-5]}:url(data:image/webp;base64,{_b64(p)});\n' for p in sorted(glob.glob('art-*.webp'))))
 import base64 as _b64
 _nph = len([p for p in phases if p.get('full')]); _nls = sum(len(p.get('full') or []) for p in phases)
@@ -228,6 +228,8 @@ html = html.replace('__THREE__', open('vendor/three.iife.min.js').read())
 _tex = {k: 'data:image/jpeg;base64,' + _b64.b64encode(open(f'tex/{f}.jpg', 'rb').read()).decode() for k, f in dict(
     wall='painted_plaster_wall', floor='concrete_floor_worn_001', ground='gravel_concrete_03', wood='wood_cabinet_worn_long').items()}
 html = html.replace('__THREE3D__', 'window.CQB_TEX = ' + json.dumps(_tex) + ';\n' + open('three3d.js').read())
+# Build a map: reads drawings and turns them into places to walk round.
+html = html.replace('__MAP__', '\n'.join(open(f'{f}.js').read() for f in ('mapread', 'mapgeo', 'mapscene', 'mapkit', 'mapplay', 'mapui')))
 html = html.replace('__DIAGRAMS__', open('diagrams.js').read())
 html = html.replace('__APP__', open('app.js').read())
 out = sys.argv[1] if len(sys.argv) > 1 else 'preview.html'
@@ -244,6 +246,8 @@ if AFILES:
                "background_color": "#0D1417", "theme_color": "#0D1417",
                "icons": [{"src": "icon-192.png", "sizes": "192x192", "type": "image/png"}, {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}]},
               open(os.path.join(AFILES, 'manifest.webmanifest'), 'w'))
+    # PDF and text readers for Build a map: separate files, fetched when first needed
+    shutil.copytree('vendor/mapkit', os.path.join(AFILES, 'mk'), dirs_exist_ok=True)
     for s in (180, 192, 512): shutil.copy(f'icon-{s}.png', os.path.join(AFILES, f'icon-{s}.png'))
 if AFILES:
     html = html.replace('<p><b>iPhone:</b> the Files preview cannot run it. Use the online version link instead, or open the file on a computer.</p>', '<p><b>iPhone:</b> open this link in Safari, not inside another app.</p>')
