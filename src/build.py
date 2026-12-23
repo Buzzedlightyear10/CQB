@@ -238,7 +238,7 @@ html = html.replace('__THREE3D__', 'window.CQB_TEX = ' + json.dumps(_tex) + ';\n
 # Build a map: reads drawings and turns them into places to walk round.
 html = html.replace('__MAP__', '\n'.join(open(f'{f}.js').read() for f in ('mapread', 'mapgeo', 'mapscene', 'mapkit', 'mapplay', 'mapui')))
 html = html.replace('__DIAGRAMS__', open('diagrams.js').read())
-html = html.replace('__APP__', open('scroll.js').read() + open('app.js').read())
+html = html.replace('__APP__', open('scroll.js').read() + open('guide.js').read() + open('app.js').read())
 out = sys.argv[1] if len(sys.argv) > 1 else 'preview.html'
 if AFILES:
     # Website mode: home-screen app with offline support.
