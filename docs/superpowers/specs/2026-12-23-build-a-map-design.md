@@ -8,7 +8,8 @@ Someone uploads a blueprint or a hand sketch of any building and gets a 3D map t
 - Upload: photo, image or PDF. One drawing per floor for buildings with several floors.
 - Check: walls, doors and windows are traced over the drawing. The user can drag, add or delete anything.
 - Scale: a blueprint with measurements needs no manual scaling (user requirement, added after the first design). The app reads the measurements and sets the scale. With none on the drawing it estimates from door widths and says so. Setting a known length by hand stays as an optional correction.
-- Play: first person. Keyboard and mouse on a computer, thumb controls on a phone. Walls are solid, doors open, stairs work, a small map shows where you are.
+- Play: first person. Keyboard and mouse on a computer. On a phone it opens in landscape, with the movement stick on the right; moving a finger anywhere else on the screen looks around (user requirement). Walls are solid, doors open, stairs work, a small map shows where you are.
+- Surroundings (user requirement): given pictures of the area, the map gets a little scenery outside, such as roads, alleys and nearby buildings. It is for viewing only; you can't go into those buildings.
 - Maps are saved on the device. Drawings are never uploaded. Everything works offline.
 - Wall height starts at 2.4 m and can be changed.
 
@@ -39,3 +40,5 @@ Someone uploads a blueprint or a hand sketch of any building and gets a 3D map t
 - Measurements are read from the PDF's own text where there is some, otherwise by a text reader (Tesseract, WebAssembly) running on the device. Metric and feet-and-inches are both understood. Several measurements vote, so one misread number can't set the scale.
 - The PDF and text readers are separate files, saved for offline use the first time Build a map is opened, so the course itself doesn't get heavier.
 - Floors are lined up with each other automatically.
+- Phones that don't let a web page turn the screen (iPhone) get the view turned sideways instead, so it is landscape either way.
+- Surroundings: a photo is added for a side of the building (front, back, left, right). The app looks at the sky, greenery and ground in it, suggests what that side is (road, alley, buildings, open ground), and uses the photo's own fronts and colours on the scenery. The suggestion can be changed with one tap. This is simple picture analysis on the device, not a true 3D copy of the street.

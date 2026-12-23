@@ -29,6 +29,7 @@
 |---|---|
 | `src/mapread.js` | Pixels to walls and openings; measurement text to scale. `window.MapRead` |
 | `src/mapgeo.js` | Map model, floor alignment, room fill, collision, heights. `window.MapGeo` |
+| `src/mapscene.js` | A photo of the area to a side of scenery. `window.MapScene` |
 | `src/mapplay.js` | First-person 3D view. `window.MapPlay` |
 | `src/mapui.js`, `src/mapui.css` | Map list, upload, check-and-fix editor, storage. `window.MapUI` |
 | `src/vendor/mapkit/` | PDF and text readers, copied to `mk/` in the site |
@@ -36,7 +37,8 @@
 
 ## Data model
 ```
-map   = { v:1, id, name, made, wallH:2.4, floors:[floor] }
+map   = { v:1, id, name, made, wallH:2.4, floors:[floor],
+          around:{ n|e|s|w: { kind:'road'|'alley'|'buildings'|'open', photo:Blob, look } } }
 floor = { name, img:Blob, w, h, ppm, scaleFrom:'read'|'doors'|'user'|'floor', reads:n, th, walls:[wall], stairs:[stair] }
 wall  = { a:[x,y], b:[x,y], ops:[{ s, e, k:'d'|'w'|'g' }] }   // drawing pixels; s and e are distances from a
 stair = { x, y, w, h, up:'n'|'e'|'s'|'w' }                     // drawing pixels
@@ -59,7 +61,12 @@ stair = { x, y, w, h, up:'n'|'e'|'s'|'w' }                     // drawing pixels
 
 ### Task 4: Play (`mapplay.js`, small export added to `three3d.js`)
 **Produces:** `MapPlay.start(host, map, {onExit})`, `MapPlay.stop()`
-- [ ] Keyboard and mouse, thumb controls, doors, small map, floor buttons, exit. Checked in the browser test.
+- [ ] Keyboard and mouse; on a phone landscape, stick on the right, drag anywhere to look; doors, small map, floor buttons, exit. Checked in the browser test.
+
+### Task 4b: Surroundings (`mapscene.js`, `test/mapscene.test.js`)
+**Produces:** `MapScene.look({data,width,height}) -> { kind, sky, green, crop:{x0,y0,x1,y1}, wall, ground, floors }` (colours as [r,g,b], crop as shares of the picture)
+- [ ] Tests on drawn street pictures: a wide road, a narrow alley, a front with sky above, a green field. A picture with none of these still gives a usable result.
+- [ ] Scenery is solid from outside and can't be entered.
 
 ### Task 5: Screens and build (`mapui.js`, `mapui.css`, `app.js`, `template.html`, `build.py`, `sw_template.js`)
 - [ ] Home page button, `#/map` route, upload (image, PDF, camera), editor with undo, saving in IndexedDB, `mk/` files and offline caching, README.

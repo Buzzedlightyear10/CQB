@@ -1,0 +1,56 @@
+<!doctype html><meta charset="utf-8"><title>Test drawings</title>
+<script>
+// Realistic test drawings with true dimensions, drawn in the browser with real lettering.
+// make(name) returns { canvas, ppm, walls } with the true scale in pixels per metre.
+const P = {
+  // 13.4 x 9.2 m flat: solid walls (0.23 outer, 0.115 inner), metric dimension lines, furniture, stairs
+  metric: { w: 13.4, h: 9.2, ppm: 82, out: 0.23, inn: 0.115, unit: 'mm', style: 'solid' },
+  // same flat, hollow walls, feet and inches, room sizes
+  imperial: { w: 13.4, h: 9.2, ppm: 82, out: 0.23, inn: 0.115, unit: 'ft', style: 'double' },
+  // white on blue
+  blueprint: { w: 13.4, h: 9.2, ppm: 82, out: 0.23, inn: 0.115, unit: 'm', style: 'solid', blue: true },
+  // only room sizes written in the rooms, no dimension lines
+  rooms: { w: 13.4, h: 9.2, ppm: 70, out: 0.23, inn: 0.115, unit: 'm', style: 'solid', roomsOnly: true },
+  // no numbers at all
+  bare: { w: 13.4, h: 9.2, ppm: 70, out: 0.23, inn: 0.115, unit: '', style: 'solid' },
+  // pencil sketch with written measurements, photographed at an angle
+  sketch: { w: 9, h: 7, ppm: 105, unit: 'm', style: 'sketch' },
+};
+const FLAT = [ // x1,y1,x2,y2, outer?, openings [from,to,kind,hinge,side]
+  [0, 0, 13.4, 0, 1, [[1.2, 2.7, 'w'], [6, 7.8, 'w'], [10.4, 12, 'w']]], [13.4, 0, 13.4, 9.2, 1, [[1.5, 3, 'w'], [6.2, 7.7, 'w']]],
+  [0, 9.2, 13.4, 9.2, 1, [[1.5, 3, 'w'], [5.2, 6.2, 'd', 0, -1], [9.6, 11.4, 'w']]], [0, 0, 0, 9.2, 1, [[2, 3, 'w'], [6.4, 7.6, 'w']]],
+  [4.4, 0, 4.4, 9.2, 0, [[2.9, 3.8, 'd', 0, 1], [5.6, 6.5, 'd', 1, 1]]], [0, 4.6, 4.4, 4.6, 0, []], [4.4, 4.2, 13.4, 4.2, 0, [[0.6, 1.6, 'd', 0, -1], [6, 6.9, 'd', 1, -1]]],
+  [9, 0, 9, 4.2, 0, [[2.6, 3.4, 'd', 0, -1]]], [8.2, 4.2, 8.2, 9.2, 0, [[1, 1.9, 'd', 0, -1]]] ];
+const HUT = [[0, 0, 9, 0, 1, [[2, 3.4, 'w']]], [9, 0, 9, 7, 1, []], [0, 7, 9, 7, 1, [[4.2, 5.2, 'd', 0, -1]]], [0, 0, 0, 7, 1, [[2, 3.2, 'w']]], [5.2, 0, 5.2, 7, 0, [[1.6, 2.5, 'd', 0, 1]]], [0, 4, 5.2, 4, 0, [[3, 3.9, 'd', 0, -1]]]];
+const fmt = (m, u) => u === 'mm' ? String(Math.round(m * 1000)) : u === 'm' ? m.toFixed(2) + ' m' : u === 'ft' ? (() => { let i = Math.round(m / 0.0254), f = Math.floor(i / 12); i -= f * 12; return `${f}'-${i}"`; })() : '';
+function make(name) {
+  const o = P[name], M = 150, k = o.ppm, sk = o.style === 'sketch', c = document.createElement('canvas'); c.width = Math.round(o.w * k + M * 2); c.height = Math.round(o.h * k + M * 2); const g = c.getContext('2d');
+  const ink = o.blue ? '#E6EEFA' : sk ? '#4A4B52' : '#161616', bg = o.blue ? '#1D4690' : sk ? '#F1EEE6' : '#fff'; g.fillStyle = bg; g.fillRect(0, 0, c.width, c.height); g.translate(M, M); g.strokeStyle = g.fillStyle = ink; g.lineCap = 'butt';
+  let seed = 11; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647 - 0.5;
+  const line = (x1, y1, x2, y2, w = 1.4) => { g.lineWidth = w; g.beginPath(); if (!sk) { g.moveTo(x1, y1); g.lineTo(x2, y2); } else { g.lineWidth = Math.max(2.4, w); g.lineCap = 'round'; const L = Math.hypot(x2 - x1, y2 - y1), n = Math.max(2, L / 45 | 0), a = rnd() * 5; g.moveTo(x1 + rnd() * 5, y1 + rnd() * 5); for (let i = 1; i <= n; i++) { const t = i / n, q = Math.sin(t * 3.1) * a + rnd() * 1.6; g.lineTo(x1 + (x2 - x1) * t - (y2 - y1) / L * q, y1 + (y2 - y1) * t + (x2 - x1) / L * q); } } g.stroke(); };
+  const text = (s, x, y, rot = 0, px = 15) => { g.save(); g.translate(x, y); g.rotate(rot); g.font = sk ? `${px + 11}px "Comic Neue","Comic Sans MS","Humor Sans",sans-serif` : `${px}px Arial, "Liberation Sans", sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(s, 0, 0); g.restore(); };
+  const W = sk ? HUT : FLAT;
+  for (const pass of o.style === 'double' ? [0, 1] : [0]) for (const [x1, y1, x2, y2, outer, ops] of W) {
+    const L = Math.hypot(x2 - x1, y2 - y1), ux = (x2 - x1) / L, uy = (y2 - y1) / L, t = sk ? 0 : (outer ? o.out : o.inn) * k, at = d => [(x1 + ux * d) * k, (y1 + uy * d) * k]; let cur = 0;
+    for (const [a, b] of [...ops, [L, L]]) { const e0 = cur ? (pass ? 1.6 : 0) : -(outer && !sk ? o.out * k / 2 : 0) + (pass ? 1.6 : 0), e1 = a < L ? (pass ? -1.6 : 0) : (outer && !sk ? o.out * k / 2 : 0) - (pass ? 1.6 : 0), p = at(cur), q = at(a); g.strokeStyle = pass ? bg : ink; line(p[0] + ux * e0, p[1] + uy * e0, q[0] + ux * e1, q[1] + uy * e1, sk ? 3 : t - (pass ? 3.2 : 0)); cur = b; } g.strokeStyle = ink;
+  }
+  for (const [x1, y1, x2, y2, outer, ops] of W) { const L = Math.hypot(x2 - x1, y2 - y1), ux = (x2 - x1) / L, uy = (y2 - y1) / L, nx = -uy, ny = ux, t = sk ? 14 : (outer ? o.out : o.inn) * k, at = (d, q = 0) => [(x1 + ux * d) * k + nx * q, (y1 + uy * d) * k + ny * q];
+    for (const [a, b, kind, hinge, side] of ops) { if (kind === 'w') { for (const q of sk ? [-t / 2, t / 2] : [-t / 2 + .7, 0, t / 2 - .7]) line(...at(a, q), ...at(b, q)); for (const d of [a, b]) line(...at(d, -t / 2), ...at(d, t / 2)); }
+      else { const h = at(hinge ? b : a), r = (b - a) * k, tip = [h[0] + nx * side * r, h[1] + ny * side * r], z = at(hinge ? a : b); line(...h, ...tip, 2); const a0 = Math.atan2(z[1] - h[1], z[0] - h[0]), a1 = Math.atan2(tip[1] - h[1], tip[0] - h[0]); let d = a1 - a0; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; g.lineWidth = sk ? 2.4 : 1; g.beginPath(); g.arc(h[0], h[1], r, a0, a1, d < 0); g.stroke(); } } }
+  const dim = (x1, y1, x2, y2) => { // dimension line with ticks, number above it
+    const L = Math.hypot(x2 - x1, y2 - y1), v = Math.abs(x2 - x1) < Math.abs(y2 - y1); line(x1 * k, y1 * k, x2 * k, y2 * k, 1); for (const [x, y] of [[x1, y1], [x2, y2]]) { if (sk) line(x * k - (v ? 8 : 0), y * k - (v ? 0 : 8), x * k + (v ? 8 : 0), y * k + (v ? 0 : 8)); else { line(x * k - 5, y * k + 5, x * k + 5, y * k - 5, 1.6); line(x * k - (v ? 9 : 0), y * k - (v ? 0 : 9), x * k + (v ? 9 : 0), y * k + (v ? 0 : 9), .8); } }
+    const s = fmt(L, o.unit), q = sk ? 20 : 12; text(s, (x1 + x2) / 2 * k - (v ? q : 0), (y1 + y2) / 2 * k - (v ? 0 : q), v ? -Math.PI / 2 : 0); };
+  if (o.unit && !o.roomsOnly) { if (sk) { dim(0, -0.7, 9, -0.7); dim(-0.7, 0, -0.7, 7); dim(0, 7.7, 5.2, 7.7); }
+    else { dim(0, -1.2, 13.4, -1.2); dim(0, -0.65, 4.4, -0.65); dim(4.4, -0.65, 9, -0.65); dim(9, -0.65, 13.4, -0.65); dim(-1.2, 0, -1.2, 9.2); dim(-0.65, 0, -0.65, 4.6); dim(-0.65, 4.6, -0.65, 9.2); } }
+  const T = sk ? [['KITCHEN', 2.4, 1.6], ['HALL', 7, 3.5], ['STORE', 2.2, 5.6]] : [['BEDROOM 1', 2.2, 2, 4.23, 4.43], ['BEDROOM 2', 2.2, 7, 4.23, 4.43], ['KITCHEN', 6.7, 1.6, 4.49, 4.03], ['BATH', 11.2, 1.7, 4.23, 4.03], ['HALL', 6.2, 6.6, 3.69, 4.83], ['LIVING ROOM', 11, 6.2, 5.03, 4.83]];
+  for (const [s, x, y, w, h] of T) { text(s, x * k, y * k, 0, 16); if (w && o.unit && o.unit !== 'mm') text(`${fmt(w, o.unit)} x ${fmt(h, o.unit)}`, x * k, y * k + 20, 0, 13); }
+  if (!sk) { const box = (x, y, w, h) => { line(x * k, y * k, (x + w) * k, y * k); line((x + w) * k, y * k, (x + w) * k, (y + h) * k); line((x + w) * k, (y + h) * k, x * k, (y + h) * k); line(x * k, (y + h) * k, x * k, y * k); };
+    box(0.3, 2.5, 2, 1.6); box(0.35, 2.6, .5, .6); box(0.3, 7.6, 2, 1.4); box(4.6, .2, 3.9, .6); box(11.6, .3, 1.5, .7); box(10.6, 7.2, 2.2, .9); for (let i = 0; i < 10; i++) line((6.6) * k, (5 + i * .28) * k, 7.9 * k, (5 + i * .28) * k, 1); line(6.6 * k, 5 * k, 6.6 * k, 7.52 * k, 1); g.lineWidth = 1; g.beginPath(); g.arc(9.6 * k, 7 * k, .5 * k, 0, 7); g.stroke(); }
+  let out = c, ppm = k;
+  if (sk) { // photograph: turned, seen at an angle, lit from one side
+    const f = document.createElement('canvas'); f.width = c.width; f.height = c.height; const q = f.getContext('2d'); q.fillStyle = '#8b7a66'; q.fillRect(0, 0, f.width, f.height); q.save(); q.translate(f.width / 2, f.height / 2); q.rotate(0.035); q.scale(0.93, 0.93); q.translate(-f.width / 2, -f.height / 2);
+    for (let y = 0; y < c.height; y += 2) { const s = 1 - 0.035 * (1 - y / c.height); q.drawImage(c, 0, y, c.width, 2, c.width * (1 - s) / 2, y, c.width * s, 2.6); } q.restore();
+    const l = q.createLinearGradient(0, 0, f.width, f.height); l.addColorStop(0, 'rgba(0,0,0,0)'); l.addColorStop(1, 'rgba(20,14,4,.48)'); q.fillStyle = l; q.fillRect(0, 0, f.width, f.height); out = f; ppm = k * 0.93 * 0.985; }
+  return { canvas: out, ppm, walls: W };
+}
+</script>
