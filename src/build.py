@@ -234,7 +234,7 @@ html = html.replace('__THREE__', open('vendor/three.iife.min.js').read())
 # Surface photos for the 3D view (Poly Haven, CC0), embedded so the view works offline.
 _tex = {k: 'data:image/jpeg;base64,' + _b64.b64encode(open(f'tex/{f}.jpg', 'rb').read()).decode() for k, f in dict(
     wall='painted_plaster_wall', floor='concrete_floor_worn_001', ground='gravel_concrete_03', wood='wood_cabinet_worn_long').items()}
-html = html.replace('__THREE3D__', 'window.CQB_TEX = ' + json.dumps(_tex) + ';\n' + open('three3d.js').read())
+html = html.replace('__THREE3D__', 'window.CQB_TEX = ' + json.dumps(_tex) + ';\n' + open('motion.js').read() + '\n' + open('three3d.js').read())
 # Build a map: reads drawings and turns them into places to walk round.
 html = html.replace('__MAP__', '\n'.join(open(f'{f}.js').read() for f in ('mapread', 'mapgeo', 'mapscene', 'mapkit', 'mapplay', 'mapui')))
 html = html.replace('__DIAGRAMS__', open('diagrams.js').read())

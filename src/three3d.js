@@ -253,7 +253,7 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
   }
   // Poses: y = hip drop, lean = whole body, up = upper body, h/k = hip and knee, aim = weapon arms, s/e = free shoulder and elbow
   const POSE = {
-    ready: { y: -0.025, up: -0.1, aim: 0.1, h0: 0.24, k0: -0.3, h1: -0.13, k1: -0.13 },
+    ready: { y: -0.03, up: -0.17, aim: 0.17, h0: 0.24, k0: -0.3, h1: -0.13, k1: -0.13 },
     stand: { h0: 0.03, h1: -0.03, s0: 0.05, e0: 0.12, s1: 0.05, e1: 0.12 },
     crouch: { y: -0.25, up: -0.3, aim: 0.3, h0: 0.95, k0: -1.35, h1: 0.15, k1: -1.05 },
     kneel: { y: -0.43, up: -0.08, aim: 0.08, h0: 1.5, k0: -1.5, h1: -0.05, k1: -1.5 },
@@ -274,7 +274,7 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
   function figure(kind, color, n) {
     const idx = FIG_N++, L = look(kind, idx), g = new T.Group(), pants = L.pants || L.uni, U = g.userData;
     const op = kind === 'o', bob = new T.Group(); g.add(bob);
-    const legs = [];
+    const legs = [], feet = []; bob.rotation.order = 'ZYX';
     for (const side of [-1, 1]) {
       const hip = new T.Group(); hip.position.set(0, 0.93, side * 0.1); bob.add(hip); let b = new Parts();
       b.ball(0.094, pants, 0, 0.02, 0).limb(V(0, 0.03, 0), V(0.01, -0.44, 0), 0.094, 0.066, pants, 16);
@@ -283,11 +283,13 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
       const knee = new T.Group(); knee.position.set(0.01, -0.44, 0); hip.add(knee);
       b.limb(V(0, 0, 0), V(-0.012, -0.36, 0), 0.066, 0.052, pants, 16);
       if (op) b.box(0.05, 0.14, 0.105, L.pad, 0.048, -0.015, 0, [0, 0, -0.06], 0.022);
-      b.tube(V(-0.012, -0.31, 0), V(-0.004, -0.43, 0), 0.056, 0.06, L.boot, 14).box(0.26, 0.085, 0.108, L.boot, 0.052, -0.447, 0, undefined, 0.034).box(0.285, 0.026, 0.116, L.black, 0.055, -0.487, 0, undefined, 0.008);
-      b.flush(knee); legs.push(hip, knee);
+      b.tube(V(-0.012, -0.3, 0), V(-0.004, -0.41, 0), 0.056, 0.058, L.boot, 14); b.flush(knee);
+      const foot = new T.Group(); foot.position.set(0, -0.42, 0); knee.add(foot); b = new Parts();
+      b.ball(0.06, L.boot, -0.004, 0, 0, [1, 1, 0.98], 12).box(0.26, 0.085, 0.108, L.boot, 0.052, -0.027, 0, undefined, 0.034).box(0.285, 0.026, 0.116, L.black, 0.055, -0.067, 0, undefined, 0.008).flush(foot);
+      legs.push(hip, knee); feet.push(foot);
     }
     // upper body turns at the hips
-    const upper = new T.Group(); upper.position.set(0, 0.97, 0); bob.add(upper);
+    const upper = new T.Group(); upper.position.set(0, 0.97, 0); upper.rotation.order = 'YZX'; bob.add(upper);
     const b = new Parts(), Y = 0.97;
     b.ball(0.16, pants, 0, 0, 0, [0.85, 0.75, 1.15], 18).add(new T.CapsuleGeometry(0.16, 0.34, 8, 20), L.uni, 0, 1.25 - Y, 0, [0, 0, 0], [0.8, 1, 1.22]);
     b.tube(V(0, 1.5 - Y, 0), V(0.006, 1.61 - Y, 0), 0.062, 0.052, L.skin, 14);
@@ -342,7 +344,7 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
       return U.fa;
     };
     if (kind === 'c') U.free();
-    U.rifle = kind === 'c' ? null : arms; U.legs = legs; U.head = head; U.bob = bob; U.upper = upper; U.arms = arms; U.P = null;
+    U.rifle = kind === 'c' ? null : arms; U.legs = legs; U.feet = feet; U.head = head; U.bob = bob; U.upper = upper; U.arms = arms; U.P = null;
     if (op && n) { const bd = badge(n, color); bd.position.set(0, 2.12, 0); g.add(bd); U.badge = bd; }
     if (kind === 'h') { const d = new T.Mesh(new T.OctahedronGeometry(0.13), mc(0xE5533D, 0.4, 0, { emissive: 0x7A1A10 })); d.scale.y = 1.35; d.position.y = 2.15; g.add(d); U.marker = d; }
     if (kind === 'c') { const d = new T.Mesh(rbox(0.18, 0.18, 0.18, 0.02), mc(0x63B97A, 0.4, 0, { emissive: 0x153D21 })); d.position.y = 2.1; g.add(d); U.marker = d; }
@@ -351,15 +353,39 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     sh.rotation.x = -Math.PI / 2; sh.position.y = 0.012; g.add(sh); U.blob = sh;
     return g;
   }
-  // moves a figure smoothly into a pose and adds the walking step on top
-  function setPose(g, name, amp, phase, t, snap) {
-    const U = g.userData, q = POSE[name] || POSE.stand; if (!U.P) { U.P = {}; for (const k of PKEYS) U.P[k] = q[k] || 0; }
-    const P = U.P, kk = snap ? 1 : 1 - Math.exp(-7 * (g.userData.dt || 0.033)); for (const k of PKEYS) P[k] += ((q[k] || 0) - P[k]) * kk;
+  // Moves a figure smoothly into a pose, with the walk from motion.js (m) on top. Upright poses put the feet on the ground
+  // where m says and bend the legs to reach them; the others (kneel, prone, climb ...) set the joints directly.
+  const UPRIGHT = { ready: 1, stand: 1, crouch: 1, shield: 1, hold: 1, hands: 1, talk: 1 }, HIPY = 0.93, SHIN = 0.42, ANKLE = 0.08;
+  const _m = new T.Matrix4(), _b = new T.Matrix4(), _q = new T.Quaternion(), _q2 = new T.Quaternion(), _q3 = new T.Quaternion(), _e = new T.Euler(0, 0, 0, 'YZX'), _t = V(0, 0, 0), _x = V(0, 0, 0), _y = V(0, 0, 0), _z = V(0, 0, 0), _k = V(0, 0, 0), ZAX = V(0, 0, 1);
+  function setPose(g, name, m, t, snap, level) {
+    const U = g.userData, q = POSE[name] || POSE.stand; if (!U.P) { U.P = {}; for (const k of PKEYS) U.P[k] = q[k] || 0; U.w = m && UPRIGHT[name] ? 1 : 0; }
+    const P = U.P, dt = g.userData.dt || 0.033, kk = snap ? 1 : 1 - Math.exp(-7 * dt); for (const k of PKEYS) P[k] += ((q[k] || 0) - P[k]) * kk;
+    U.w += ((m && UPRIGHT[name] ? 1 : 0) - U.w) * (snap ? 1 : 1 - Math.exp(-9 * dt)); const W1 = U.w < 0.002 ? 0 : U.w > 0.998 ? 1 : U.w, go = m ? m.w * W1 : 0;
     const free = !!q.free || !U.rifle; if (free) U.free(); if (U.fa) for (const i of [0, 2]) U.fa[i].visible = free; if (U.rifle) U.rifle.visible = !free;
-    const alt = name === 'climb' ? Math.sin(t * 4.5) : 0, sw = Math.sin(phase) * 0.42 * amp, b1 = Math.max(0, Math.cos(phase)) * 0.75 * amp, b2 = Math.max(0, -Math.cos(phase)) * 0.75 * amp, still = 1 - amp * 0.75;
-    U.bob.position.set(P.dx, P.y + Math.abs(Math.sin(phase)) * 0.035 * amp, 0); U.bob.rotation.z = P.lean; U.upper.rotation.z = P.up + Math.sin(t * 1.7 + g.id) * 0.008;
-    const lg = U.legs; lg[0].rotation.z = P.h0 * still + sw + alt * 0.4; lg[1].rotation.z = P.k0 * still - b1 - alt * 0.4; lg[2].rotation.z = P.h1 * still - sw - alt * 0.4; lg[3].rotation.z = P.k1 * still - b2 + alt * 0.4;
-    if (U.fa && free) { U.fa[0].rotation.z = P.s0 - (q.free ? 0 : sw * 0.8) + alt * 0.35; U.fa[1].rotation.z = P.e0 - alt * 0.3; U.fa[2].rotation.z = P.s1 + (q.free ? 0 : sw * 0.8) - alt * 0.35; U.fa[3].rotation.z = P.e1 + alt * 0.3; }
+    const alt = name === 'climb' ? Math.sin(t * 4.5) : 0, br = Math.sin(t * 1.7 + g.id), lean = m ? -m.lean * W1 : 0, hips = m ? m.hips * W1 : 0;
+    U.bob.position.set(P.dx, P.y + (m ? m.bob * W1 : 0), m ? m.lat * W1 : 0); U.bob.rotation.set(m ? m.roll * W1 : 0, hips, P.lean + lean);
+    U.upper.rotation.set(m ? -m.roll * W1 * 0.6 : 0, -hips, P.up + br * 0.008); U.upper.position.z = m ? -m.lat * W1 * 0.45 : 0;
+    // the head stays level and looks into a turn before the body gets there; the weapon stays level too, and breathes
+    U.head.rotation.set(0, m ? m.head * W1 * 0.75 : 0, -lean * 0.8 - (UPRIGHT[name] ? P.up * 0.35 : 0)); U.comp = -lean; U.arms.position.y = 0.5 + br * 0.003 + Math.abs(m ? m.swing : 0) * W1 * 0.007; U.arms.rotation.y = (m ? m.swing * 0.012 * W1 : 0) + br * 0.002;
+    const lg = U.legs, still = 1 - go * 0.75;
+    lg[0].rotation.set(0, 0, P.h0 * still + alt * 0.4); lg[1].rotation.set(0, 0, P.k0 * still - alt * 0.4); lg[2].rotation.set(0, 0, P.h1 * still - alt * 0.4); lg[3].rotation.set(0, 0, P.k1 * still + alt * 0.4); for (const f of U.feet) f.rotation.set(0, 0, 0);
+    if (W1) {
+      g.updateMatrix(); U.bob.updateMatrix(); _b.multiplyMatrices(g.matrix, U.bob.matrix); _m.copy(_b).invert(); _q3.setFromRotationMatrix(_m);
+      for (const i of [0, 1]) {
+        const f = m.feet[i], h = P['h' + i], k = P['k' + i], off = f.rest * (0.44 * Math.sin(h) + 0.5 * Math.sin(h + k)) + 0.05, c = Math.cos(f.yaw), s = Math.sin(f.yaw), cy = Math.cos(m.yaw), sy = Math.sin(m.yaw);
+        // roll over the toe or the heel; a deep crouch lifts the rear heel
+        let pit = f.pitch - (off < -0.1 ? clamp((-off - 0.1) * 3.4, 0, 0.75) * f.rest : 0); const pv = pit < 0 ? 0.15 : -0.07, ax = off * cy + (pv - pv * Math.cos(pit)) * c, az = off * sy + (pv - pv * Math.cos(pit)) * s;
+        _t.set(f.x + ax + ANKLE * Math.sin(-pit) * c, f.y + level + ANKLE * Math.cos(pit) - pv * Math.sin(pit), f.z + az + ANKLE * Math.sin(-pit) * s).applyMatrix4(_m);
+        _t.x -= 0; _t.y -= HIPY; _t.z -= i ? 0.1 : -0.1; const L = Math.min(_t.length(), 0.44 + SHIN - 0.004), hip = lg[i * 2], knee = lg[i * 2 + 1], foot = U.feet[i]; _y.copy(_t).normalize().negate();
+        // the knee points where the foot points
+        _x.set(c, 0, s).applyQuaternion(_q3); _x.x += 0.8; _z.crossVectors(_x, _y).normalize();
+        const in1 = Math.acos(clamp((0.44 * 0.44 + L * L - SHIN * SHIN) / (2 * 0.44 * L), -1, 1)), bend = Math.PI - Math.acos(clamp((0.44 * 0.44 + SHIN * SHIN - L * L) / (2 * 0.44 * SHIN), -1, 1));
+        _k.copy(_y).applyAxisAngle(_z, in1); _x.crossVectors(_k, _z); _b.makeBasis(_x, _k, _z); _q.setFromRotationMatrix(_b);
+        hip.quaternion.slerp(_q, W1); knee.rotation.set(0, 0, knee.rotation.z * (1 - W1) - bend * W1);
+        _q2.setFromAxisAngle(ZAX, -bend); _q.multiply(_q2).invert(); _e.set(0, -f.yaw, pit); _q2.setFromEuler(_e); _q.multiply(_q3).multiply(_q2); foot.quaternion.slerp(_q, W1);
+      }
+    }
+    if (U.fa && free) { const sw = q.free || !m ? 0 : m.swing * 0.42 * W1, el = Math.abs(sw) * 0.5; U.fa[0].rotation.z = P.s0 - sw + alt * 0.35; U.fa[1].rotation.z = P.e0 + el - alt * 0.3; U.fa[2].rotation.z = P.s1 + sw - alt * 0.35; U.fa[3].rotation.z = P.e1 + el + alt * 0.3; }
     const dy = P.lean ? -1.35 : P.y; if (U.badge) U.badge.position.y = 2.12 + dy; U.my = 2.1 + dy; U.cy = 1.38 + (P.lean < -1 ? -1.1 : P.y);
     U.blob.scale.x = P.lean ? 1.9 : 1;
   }
@@ -1012,11 +1038,12 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
       const tt = reduce ? (scene.still || 4) : (CLK ? CLK.t : (now - t0) / 1000);
       const t = SG ? SG.at(dts) : opts.at !== undefined ? opts.at : S.once ? Math.min(tt, L) : tt % L; stepDyn(dyn, t);
       for (const A of actors) {
-        const a = A.a, [x, y, ang, lv] = kf(a.p, t);
-        let px, pz, py = 0;
-        if (isM3) { px = x; pz = y; py = (lv || 0) * (S.fh || FLOOR_H); } else { [px, pz] = W(x, y); py = ((lv || a.lv) || 0) * FLOOR_H; }
+        // a plan is drawn in 1/32 m from the corner, a 3D scene in metres from the middle: the same path, moved by O
+        const a = A.a, [x, y] = kf(a.p, t), O = isM3 ? [0, 0] : W(0, 0); if (!A.move) A.move = window.CQBMotion.make(a.p, isM3 ? 1 : PX, isM3 ? (S.fh || FLOOR_H) : FLOOR_H);
+        const m = A.move.state(t); m.x += O[0]; m.z += O[1]; for (const f of m.feet) { f.x += O[0]; f.z += O[1]; }
+        const px = m.x, pz = m.z, base = !isM3 && a.lv && !m.y ? a.lv * FLOOR_H : 0; let py = m.y + base;
         if (A.g.userData.isDrone) { py += (a.air ? 0 : (a.alt || 3.2)) + 0.08 * Math.sin(t * 4); A.g.userData.rotors.forEach((r, i) => r.rotation.y = t * 40 + i); A.g.userData.shadow.position.set(px, 0.02, pz); }
-        A.g.position.set(px, py, pz); A.g.rotation.y = -ang * Math.PI / 180;
+        A.g.position.set(px, py, pz); A.g.rotation.y = -m.yaw;
         const hidden = within(t, a.hide) || (a.from !== undefined && t < a.from);
         A.g.visible = !hidden;
         const ghost = within(t, a.unseen);
@@ -1033,13 +1060,9 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
         }
         const legs = A.g.userData.legs;
         if (legs) {
-          const dist = A.last ? Math.hypot(px - A.last[0], pz - A.last[1]) : 0; A.last = [px, pz];
-          A.speed = (A.speed || 0) * 0.7 + Math.min(dist, 0.3) * 0.3 / dts;
-          A.phase = (A.phase || 0) + dist * 5.2;
-          const amp = Math.min(1, A.speed * 0.9);
           const ps = typeof a.pose === 'string' ? a.pose : ((a.pose || []).find(q => t >= q[0] && t < q[1]) || [])[2] || A.base;
-          A.g.userData.dt = dts; setPose(A.g, ps, ps === 'ready' || ps === 'stand' || ps === 'crouch' || ps === 'shield' || ps === 'hold' || ps === 'hands' ? amp : 0, A.phase, t, !A.posed || reduce || opts.at !== undefined); A.posed = 1;
-          if (A.g.userData.rifle) A.g.userData.rifle.rotation.z = A.g.userData.P.aim + (within(t, a.down) ? -0.55 : 0) + (S.shots || []).reduce((k, s) => k + (t >= s[0] && t < s[0] + 0.3 && Math.hypot(s[1] - x, s[2] - y) < (isM3 ? 0.8 : 25) ? 0.07 * Math.abs(Math.sin((t - s[0]) * 31)) : 0), 0) + (a.elev ? kf(a.elev, t)[0] * Math.PI / 180 : 0);
+          A.g.userData.dt = dts; setPose(A.g, ps, a.air ? null : m, t, !A.posed || reduce || opts.at !== undefined, base); A.posed = 1;
+          if (A.g.userData.rifle) A.g.userData.rifle.rotation.z = A.g.userData.P.aim + A.g.userData.comp + (within(t, a.down) ? -0.55 : 0) + (S.shots || []).reduce((k, s) => k + (t >= s[0] && t < s[0] + 0.3 && Math.hypot(s[1] - x, s[2] - y) < (isM3 ? 0.8 : 25) ? 0.07 * Math.abs(Math.sin((t - s[0]) * 31)) : 0), 0) + (a.elev ? kf(a.elev, t)[0] * Math.PI / 180 : 0);
           if (A.cone) { A.cone.position.y = A.g.userData.cy; A.cone.rotation.y = a.elev ? -kf(a.elev, t)[0] * Math.PI / 180 : 0; } A.g.userData.blob.visible = !a.air;
         }
         A.ring.visible = within(t, a.seen); if (A.ring.visible) A.ring.scale.setScalar(1 + 0.12 * Math.sin(t * 6));

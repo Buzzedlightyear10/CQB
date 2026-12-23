@@ -24,6 +24,7 @@ Everything needed to rebuild the course at https://buzzedlightyear10.github.io/C
 | `diagrams.js` | 2D animated diagrams (plans, flows, cards, matrices, timing charts) |
 | `three3d.js`, `vendor/` | Live 3D view (three.js). The night view is white phosphor (`WP`). `opts.stage` turns it into the full-screen scroll scene |
 | `mapread.js` | Build a map: reads a drawing. Paper and lighting, walls, doors, windows, stairs, furniture, measurements and scale; splits a sheet into its drawings; spots side views. Plain JavaScript with no browser parts, so it is tested in Node |
+| `motion.js` | How the 3D figures move: a flowing path, steps that stay planted, weight and hips. No 3D code in it, tested on its own |
 | `mapgeo.js` | Build a map: turns floors into something to walk in. Stacking, collision, stairs, doors |
 | `mapscene.js` | Build a map: what a photo of the surroundings shows (road, alley, buildings, open ground) and its colours |
 | `mapkit.js`, `vendor/mapkit/` | Build a map: opens pictures and PDFs and reads lettering. pdf.js and Tesseract.js (both Apache 2.0, licences alongside) are copied to `mk/` in the site and only loaded when needed |
