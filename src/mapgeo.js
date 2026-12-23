@@ -30,7 +30,8 @@
     });
     W.box = boxOf(W.floors.flatMap(f => f.walls)); const B = W.box; W.edge = { x0: B.x0 - YARD, x1: B.x1 + YARD, z0: B.z0 - YARD, z1: B.z1 + YARD };
     grid(W);
-    W.floors.forEach((f, i) => { for (const w of f.walls) raise(W, w, f.th, i * fh, H); });
+    // each wall, and the strip that hides the edge of the slab above it
+    W.floors.forEach((f, i) => { for (const w of f.walls) { raise(W, w, f.th, i * fh, H); const L = hyp(w.b[0] - w.a[0], w.b[1] - w.a[1]), k = f.th / 2 / L, ex = (w.b[0] - w.a[0]) * k, ez = (w.b[1] - w.a[1]) * k; block(W, [w.a[0] - ex, w.a[1] - ez], [w.b[0] + ex, w.b[1] + ez], f.th, i * fh + H, (i + 1) * fh, 'wall'); } });
     // low rails round the hole in the floor above each staircase, open where the stairs arrive
     for (const s of W.stairs) { const y = s.y1, T = 0.05, side = { n: [s.x0, s.z0, s.x1, s.z0], s: [s.x0, s.z1, s.x1, s.z1], w: [s.x0, s.z0, s.x0, s.z1], e: [s.x1, s.z0, s.x1, s.z1] }; for (const k in side) { if (k === s.up) continue; const [a, b, c, d] = side[k]; if (!W.floors[s.lv + 1].walls.some(w => near(w, (a + c) / 2, (b + d) / 2) < 0.35)) block(W, [a, b], [c, d], T, y, y + 0.95, 'rail'); } }
     W.start = begin(W); return W;
@@ -55,9 +56,11 @@
   function grid(W) {
     const B = W.box, c = Math.max(CELL, Math.max(B.x1 - B.x0, B.z1 - B.z0) / 700), x0 = B.x0 - c * 4, z0 = B.z0 - c * 4, nx = Math.ceil((B.x1 - B.x0) / c) + 8, nz = Math.ceil((B.z1 - B.z0) / c) + 8; Object.assign(W, { g: { c, x0, z0, nx, nz } });
     W.inside = W.floors.map(f => {
-      const m = new Uint8Array(nx * nz); for (const w of f.walls) { const L = hyp(w.b[0] - w.a[0], w.b[1] - w.a[1]), n = Math.ceil(L / (c * 0.4)), r = Math.max(f.th / 2, c * 0.75); for (let i = 0; i <= n; i++) { const x = w.a[0] + (w.b[0] - w.a[0]) * i / n, z = w.a[1] + (w.b[1] - w.a[1]) * i / n; for (let b = Math.floor((z - r - z0) / c); b <= (z + r - z0) / c; b++) for (let a = Math.floor((x - r - x0) / c); a <= (x + r - x0) / c; a++) if (a >= 0 && b >= 0 && a < nx && b < nz && hyp(x0 + (a + 0.5) * c - x, z0 + (b + 0.5) * c - z) <= r) m[b * nx + a] = 2; } }
+      const m = new Uint8Array(nx * nz); for (const w of f.walls) { const L = hyp(w.b[0] - w.a[0], w.b[1] - w.a[1]), n = Math.max(1, Math.ceil(L / (c * 0.4))), r = Math.max(f.th / 2, c * 0.75); for (let i = 0; i <= n; i++) { const x = w.a[0] + (w.b[0] - w.a[0]) * i / n, z = w.a[1] + (w.b[1] - w.a[1]) * i / n; for (let b = Math.floor((z - r - z0) / c); b <= (z + r - z0) / c; b++) for (let a = Math.floor((x - r - x0) / c); a <= (x + r - x0) / c; a++) { const d = hyp(x0 + (a + 0.5) * c - x, z0 + (b + 0.5) * c - z); if (a >= 0 && b >= 0 && a < nx && b < nz && d <= r && m[b * nx + a] !== 2) m[b * nx + a] = d <= c * 0.55 ? 2 : 3; } } }
       const st = [0]; m[0] = 1; while (st.length) { const i = st.pop(), a = i % nx; for (const [d, ok] of [[1, a < nx - 1], [-1, a > 0], [nx, i + nx < m.length], [-nx, i >= nx]]) if (ok && !m[i + d]) { m[i + d] = 1; st.push(i + d); } }
-      let room = 0; for (const v of m) if (!v) room++; const o = new Uint8Array(m.length), b = boxOf(f.walls), whole = room * c * c < 2 && f.walls.length > 1; for (let i = 0; i < m.length; i++) { const x = x0 + (i % nx + 0.5) * c, z = z0 + (Math.floor(i / nx) + 0.5) * c; o[i] = whole ? (x > b.x0 - 0.1 && x < b.x1 + 0.1 && z > b.z0 - 0.1 && z < b.z1 + 0.1 ? 1 : 0) : m[i] === 1 || room * c * c < 2 ? 0 : m[i] === 2 ? 2 : 1; } o.closed = !whole && room * c * c >= 2; return o;
+      let room = 0; for (const v of m) if (!v) room++; const o = new Uint8Array(m.length), b = boxOf(f.walls), whole = room * c * c < 2 && f.walls.length > 1; for (let i = 0; i < m.length; i++) { const x = x0 + (i % nx + 0.5) * c, z = z0 + (Math.floor(i / nx) + 0.5) * c; o[i] = whole ? (x > b.x0 - 0.1 && x < b.x1 + 0.1 && z > b.z0 - 0.1 && z < b.z1 + 0.1 ? 1 : 0) : m[i] === 1 || m[i] === 3 || room * c * c < 2 ? 0 : m[i] === 2 ? 2 : 1; }
+      if (!whole) for (let i = nx; i < m.length - nx; i++) if (m[i] === 3 && (m[i - 1] === 0 || m[i + 1] === 0 || m[i - nx] === 0 || m[i + nx] === 0)) o[i] = room * c * c < 2 ? 0 : 1; // the indoor half of a thick wall
+      o.closed = !whole && room * c * c >= 2; return o;
     });
     // slabs: over every room below and under every room above, less the holes for stairs
     W.decks = W.floors.map((_, i) => i ? new Uint8Array(nx * nz) : W.inside[0]); W.decks.push(new Uint8Array(nx * nz));

@@ -31,6 +31,11 @@ for (const style of ['solid', 'sketch']) test(`reads diagonal walls (${style})`,
   const h = house(style, { extras: false, house: { w: 10, h: 8, walls: [{ a: [0, 0], b: [7, 0], ops: [] }, { a: [7, 0], b: [10, 3], ops: [] }, { a: [10, 3], b: [10, 8], ops: [] }, { a: [0, 8], b: [10, 8], ops: [[4, 5, 'd', 0, -1]] }, { a: [0, 0], b: [0, 8], ops: [] }] } });
   check(R.read(h.sheet), h.truth, h.sheet.width);
 });
+// a shadow with a soft edge falling across the page
+for (const style of ['sketch', 'solid']) for (const soft of [6, 30, 90]) test(`a shadow with a ${soft} px edge across a ${style} is not a wall`, () => { const h = house(style), s = h.sheet; for (let y = 0; y < s.height; y++) for (let x = 0; x < s.width; x++) { const q = Math.max(0, Math.min(1, (x * 0.5 + y - 520) / soft)), k = 0.42 + 0.58 * q; for (let c = 0; c < 3; c++) s.data[(y * s.width + x) * 4 + c] *= k; } check(R.read(s), h.truth, s.width); });
+// a stub of wall, then the door: rooms often open right beside a corner
+const CORNER = { w: 12, h: 8, walls: [{ a: [0, 0], b: [12, 0], ops: [[2, 3.6, 'w']] }, { a: [12, 0], b: [12, 8], ops: [] }, { a: [0, 8], b: [12, 8], ops: [[5.6, 6.6, 'd', 0, -1]] }, { a: [0, 0], b: [0, 8], ops: [] }, { a: [5, 0], b: [5, 8], ops: [[0.45, 1.35, 'd', 0, 1], [4.4, 5.3, 'd', 0, 1]] }, { a: [0, 4], b: [12, 4], ops: [[7.3, 8.2, 'd', 0, 1]] }] };
+for (const [style, outer] of [['solid', 0.2], ['solid', 0.4], ['blue', 0.2], ['double', 0.2]]) test(`finds doors right beside a corner on a ${style} plan with ${outer} m outer walls`, () => { const h = house(style, { house: CORNER, outer }), got = R.read(h.sheet); check(got, h.truth, h.sheet.width); checkOps(got, h.truth, h.sheet.width); });
 test('ignores a sheet border', () => { const h = house('solid'), s = h.sheet; for (const [a, b, c, d] of [[20, 20, s.width - 20, 20], [20, s.height - 20, s.width - 20, s.height - 20], [20, 20, 20, s.height - 20], [s.width - 20, 20, s.width - 20, s.height - 20]]) s.line(a, b, c, d, 2); check(R.read(s), h.truth, s.width, { extra: 0 }); });
 test('a blank page has no walls', () => assert.deepEqual(R.read(new Sheet(600, 400)).walls, []));
 test('noise has few walls and does not crash', () => { const s = new Sheet(500, 400); for (let i = 0; i < 500 * 400; i++) { const v = s.rnd() * 255; s.data.set([v, v, v], i * 4); } assert.ok(R.read(s).walls.length < 12); });
@@ -46,6 +51,19 @@ for (const [style, col] of [['sketch', [120, 92, 66]], ['solid', [60, 62, 66]], 
   const got = R.read(flat.img), xs = got.walls.flatMap(w => [w.a[0], w.b[0]]), ys = got.walls.flatMap(w => [w.a[1], w.b[1]]), k = (Math.max(...xs) - Math.min(...xs)) / (Math.max(...ys) - Math.min(...ys));
   assert.ok(Math.abs(got.walls.length - 7) <= 1, `${got.walls.length} walls`); assert.equal(got.walls.flatMap(w => w.ops).filter(o => o.k === 'd').length, 4); assert.ok(Math.abs(k / 1.5 - 1) < 0.06, `shape ${k}`);
 });
+// a busy desk: wood grain, a pot, a laptop corner, a pen, and a soft shadow falling across the sheet
+function onDesk(sheet, pts, W, H, shade = true) {
+  const o = onTable(sheet, pts, W, H, [120, 78, 40]), Q = R.invert3(R.quad([[0, 0], [sheet.width, 0], [sheet.width, sheet.height], [0, sheet.height]], pts)), d = o.data;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = (y * W + x) * 4, [u, v] = R.apply3(Q, x, y), on = u >= 0 && v >= 0 && u < sheet.width - 1 && v < sheet.height - 1; if (!on) { const g = 0.75 + 0.3 * Math.sin(y * 0.09 + Math.sin(x * 0.006) * 5) * Math.sin(y * 0.023 + 1) + 0.12 * Math.sin(y * 0.5 + x * 0.01); for (let c = 0; c < 3; c++) d[i + c] *= g; if (Math.hypot(x - 20, y - 260) < 95) { d[i] = 206; d[i + 1] = 204; d[i + 2] = 200; } if (x - W + 330 > y * 2.2) { d[i] = 52; d[i + 1] = 55; d[i + 2] = 60; } }
+    if (shade) { const s = (x * 0.55 + y - 330) / 34, k = s < -1 ? 0.5 : s > 1 ? 1 : 0.75 + 0.25 * s; for (let c = 0; c < 3; c++) d[i + c] *= k; } }
+  return o;
+}
+for (const style of ['sketch', 'solid']) for (const shade of [false, true]) test(`cuts a ${style} sheet off a busy desk${shade ? ' with a shadow across it' : ''}`, () => {
+  const h = house(style), flat = R.flatten(onDesk(h.sheet, [[165, 210], [1190, 95], [1380, 960], [130, 1060]], 1500, 1130, shade)); assert.ok(flat.squared, 'sheet found');
+  const got = R.read(flat.img), xs = got.walls.flatMap(w => [w.a[0], w.b[0]]), ys = got.walls.flatMap(w => [w.a[1], w.b[1]]), k = (Math.max(...xs) - Math.min(...xs)) / (Math.max(...ys) - Math.min(...ys));
+  assert.ok(Math.abs(got.walls.length - 7) <= 1, `${got.walls.length} walls`); assert.equal(got.walls.flatMap(w => w.ops).filter(o => o.k === 'd').length, 4); assert.ok(Math.abs(k / 1.5 - 1) < 0.12, `shape ${k}`);
+});
+test('coloured rooms on a white page are not a sheet on a table', () => { const h = house('solid'), s = h.sheet, d = s.data; for (let y = Math.round(s.height * 0.2); y < s.height * 0.8; y++) for (let x = Math.round(s.width * 0.2); x < s.width * 0.8; x++) { const i = (y * s.width + x) * 4; if (d[i] > 200) { d[i] = 236; d[i + 1] = 214; d[i + 2] = 180; } } assert.equal(R.flatten(s).changed, false); });
 test('leaves a clean scan alone', () => { for (const s of ['solid', 'blue', 'double']) assert.equal(R.flatten(house(s).sheet).changed, false); });
 test('paints out a table that shows on one side only', () => {
   const h = house('sketch'), s = h.sheet, o = new Sheet(s.width + 160, s.height, [110, 84, 60]); for (let y = 0; y < s.height; y++) o.data.set(s.data.subarray(y * s.width * 4, (y + 1) * s.width * 4), y * o.width * 4);

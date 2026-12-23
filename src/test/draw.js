@@ -35,7 +35,7 @@ const HOUSE = {
   ],
 };
 const MARGIN = 130;
-function house(style, { ppm = 80, house = HOUSE, extras = true } = {}) {
+function house(style, { ppm = 80, house = HOUSE, extras = true, outer = 0.2 } = {}) {
   const W = house.w * ppm + MARGIN * 2, H = house.h * ppm + MARGIN * 2, blue = style === 'blue', s = new Sheet(W, H, blue ? [28, 66, 140] : undefined);
   const ink = blue ? [232, 240, 250] : [20, 20, 20], X = p => [MARGIN + p[0] * ppm, MARGIN + p[1] * ppm], th = 0.2 * ppm, sketch = style === 'sketch';
   const L = (a, b, w, c = ink) => sketch ? s.rough(a[0], a[1], b[0], b[1], 3) : s.line(a[0], a[1], b[0], b[1], w, c), bg = blue ? [28, 66, 140] : [250, 250, 248];
@@ -45,7 +45,7 @@ function house(style, { ppm = 80, house = HOUSE, extras = true } = {}) {
   for (const [w, c] of passes) for (const q of house.walls) {
     const a = X(q.a), b = X(q.b), len = Math.hypot(b[0] - a[0], b[1] - a[1]), u = [(b[0] - a[0]) / len, (b[1] - a[1]) / len], at = d => [a[0] + u[0] * d, a[1] + u[1] * d];
     let cur = 0; const stops = [...q.ops.map(o => [o[0] * ppm, o[1] * ppm]), [len, len]], inset = c === bg ? 2 : 0;
-    stops.forEach(([p, e], i) => { const lo = cur === 0 ? (sketch ? 0 : -w / 2) : cur + inset, hi = p === len ? len + (sketch ? 0 : w / 2) : p - inset; if (hi - lo > 1) L(at(lo), at(hi), w, c); cur = e; });
+    stops.forEach(([p, e], i) => { const lo = cur === 0 ? (sketch ? 0 : -w / 2) : cur + inset, hi = p === len ? len + (sketch ? 0 : w / 2) : p - inset, rim = (q.a[0] === q.b[0] && (q.a[0] === 0 || q.a[0] === house.w)) || (q.a[1] === q.b[1] && (q.a[1] === 0 || q.a[1] === house.h)); if (hi - lo > 1) L(at(lo), at(hi), rim ? w * outer / 0.2 : w, c); cur = e; });
   }
   for (const q of house.walls) {
     const a = X(q.a), b = X(q.b), len = Math.hypot(b[0] - a[0], b[1] - a[1]), u = [(b[0] - a[0]) / len, (b[1] - a[1]) / len], n = [-u[1], u[0]], at = (d, o = 0) => [a[0] + u[0] * d + n[0] * o, a[1] + u[1] * d + n[1] * o];
