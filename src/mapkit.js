@@ -4,6 +4,11 @@
   const BASE = new URL('mk/', location.href).href, FILES = ['pdf.min.js', 'pdf.worker.min.js', 'tesseract.min.js', 'worker.min.js', 'tesseract-core-simd-lstm.wasm.js', 'eng.traineddata.gz'];
   const loaded = {}; // file -> promise
   function script(f) { return loaded[f] || (loaded[f] = new Promise((ok, no) => { const s = document.createElement('script'); s.src = BASE + f; s.onload = ok; s.onerror = () => { delete loaded[f]; s.remove(); no(new Error('offline')); }; document.head.appendChild(s); })); }
+  // makes sure a reader file is really there before anything waits on it: a worker that can't fetch its parts never answers
+  async function have(f) {
+    let c = null; try { if ('caches' in window) c = await caches.open('cqb-mapkit-v1'); if (c && await c.match(BASE + f)) return; } catch (e) { c = null; }
+    const stop = new AbortController(), t = setTimeout(() => stop.abort(), 60000); try { const r = await fetch(BASE + f, { signal: stop.signal }); if (!r.ok) throw 0; const b = await r.blob(); if (c) await c.put(BASE + f, new Response(b, { headers: r.headers })).catch(() => { }); } catch (e) { throw new Error('offline'); } finally { clearTimeout(t); }
+  }
   const canvas = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; };
   const pixels = c => c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height);
 
@@ -15,7 +20,7 @@
   }
   // one page of a PDF, with the words the file itself carries
   async function pdf(file) {
-    await script('pdf.min.js'); const L = window.pdfjsLib; L.GlobalWorkerOptions.workerSrc = BASE + 'pdf.worker.min.js';
+    await Promise.all(FILES.slice(0, 2).map(have)); await script('pdf.min.js'); const L = window.pdfjsLib; L.GlobalWorkerOptions.workerSrc = BASE + 'pdf.worker.min.js';
     const doc = await L.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
     return { pages: doc.numPages, close: () => doc.destroy(), async page(n) {
       const p = await doc.getPage(n), v1 = p.getViewport({ scale: 1 }), k = Math.min(8, MAXPX / Math.max(v1.width, v1.height)), v = p.getViewport({ scale: k }), c = canvas(v.width, v.height), g = c.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); await p.render({ canvasContext: g, viewport: v }).promise;
@@ -31,7 +36,7 @@
   // ---------- lettering in pictures ----------
   let reader = null;
   function getReader() {
-    return reader || (reader = (async () => { await script('tesseract.min.js'); const w = await window.Tesseract.createWorker('eng', 1, { workerPath: BASE + 'worker.min.js', corePath: BASE + 'tesseract-core-simd-lstm.wasm.js', langPath: BASE.replace(/\/$/, ''), cacheMethod: 'none', workerBlobURL: false }); await w.setParameters({ tessedit_pageseg_mode: '7', load_system_dawg: '0', load_freq_dawg: '0' }); return w; })().catch(e => { reader = null; throw e; }));
+    return reader || (reader = (async () => { await Promise.all(FILES.slice(2).map(have)); await script('tesseract.min.js'); const w = await window.Tesseract.createWorker('eng', 1, { workerPath: BASE + 'worker.min.js', corePath: BASE + 'tesseract-core-simd-lstm.wasm.js', langPath: BASE.replace(/\/$/, ''), cacheMethod: 'none', workerBlobURL: false }); await w.setParameters({ tessedit_pageseg_mode: '7', load_system_dawg: '0', load_freq_dawg: '0' }); return w; })().catch(e => { reader = null; throw e; }));
   }
   async function closeReader() { const r = reader; reader = null; if (r) try { (await r).terminate(); } catch (e) { } }
   // src: the sharp copy. small: its size when the walls were read, with the ink found there. Coordinates come back in the small size.
