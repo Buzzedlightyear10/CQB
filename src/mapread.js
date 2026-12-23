@@ -356,8 +356,8 @@
     const add = (g, v) => { const o = { vert: v, x0: Math.min(...g.map(p => p.x0)), y0: Math.min(...g.map(p => p.y0)), x1: Math.max(...g.map(p => p.x1)), y1: Math.max(...g.map(p => p.y1)), ids: new Set(g.map(p => p.id)) }, h = v ? o.x1 - o.x0 : o.y1 - o.y0, e = h * 0.45; if (h < 5) return; for (const t of tiny) if (t.x0 > o.x0 - e && t.x1 < o.x1 + e && t.y0 > o.y0 - e && t.y1 < o.y1 + e) o.ids.add(t.id); out.push(o); };
     let left = []; for (const g of rows(main, false)) { if (g.length >= 3) add(g, false); else left.push(...g); }
     let rest = []; for (const g of rows(left, true)) { if (g.length >= 3) add(g, true); else rest.push(...g); }
-    const pair = []; for (const g of rows(rest, false)) { if (g.length === 2 || (g[0].w > g[0].h * 1.7 && g[0].w < big)) add(g, false); else pair.push(...g); }
-    for (const g of rows(pair, true)) if (g.length === 2 || (g[0].h > g[0].w * 1.7 && g[0].n > g[0].h * g[0].w * 0.2)) add(g, true);
+    const pair = []; for (const g of rows(rest, false)) { if (g.length === 2) add(g, false); else pair.push(...g); }
+    for (const g of rows(pair, true)) if (g.length === 1 && g[0].w > g[0].h * 1.7 && g[0].w < big) add(g, false); else if (g.length === 2 || (g[0].h > g[0].w * 1.7 && g[0].n > g[0].h * g[0].w * 0.2)) add(g, true);
     return { rows: out, lab };
   }
 
@@ -369,7 +369,7 @@
     let q = /(\d+)\s*\/\s*(\d+)\s*"\s*=\s*1\s*'/.exec(t); if (q) return { ratio: 12 * q[2] / q[1] };
     q = /(?:^|[^\d/.:])1\s*:\s*(\d{2,4})(?![\d:/])/.exec(t); if (q && +q[1] >= 10) return { ratio: +q[1] };
     const one = v => {
-      v = v.trim().replace(/^[(~±=]+|[)=.,;]+$/g, '').trim(); let k;
+      v = v.trim().replace(/^[[\]|lI!]\s?(?=\d)/, '1').replace(/^S(?=\s?m\b)/, '5').replace(/^B(?=\s?m\b)/, '8') /* a handwritten 1 often comes back as a bracket */.replace(/^[(~±=]+|[)=.,;]+$/g, '').trim(); let k;
       if ((k = /^(\d{1,3})\s*(?:'|ft\.?|feet|foot)\s*-?\s*(?:(\d{1,2})(?!\s*\/))?\s*(?:(\d{1,2})\s*\/\s*(\d{1,2}))?\s*(?:"|'|in\.?|inch(?:es)?)?$/i.exec(v))) return { m: +k[1] * 0.3048 + ((+k[2] || 0) + (k[3] ? k[3] / k[4] : 0)) * 0.0254, unit: 'ft' };
       if ((k = /^(\d{1,3})\s*(?:"|in\.?|inch(?:es)?)$/i.exec(v))) return { m: k[1] * 0.0254, unit: 'ft' };
       if ((k = /^(\d{1,5}(?:[.,]\d{1,3})?)\s*(mm|cm|m|mtrs?|met(?:er|re)s?)\.?$/i.exec(v))) { const u = /^mm$/i.test(k[2]) ? 'mm' : /^cm$/i.test(k[2]) ? 'cm' : 'm'; if (u === 'm' && /^\d{3,4}$/.test(k[1])) return { m: k[1] / 100, unit: u }; /* a lost decimal point: 449 m is 4.49 m */ return { m: parseFloat(k[1].replace(',', '.')) * UNIT[u], unit: u }; }
@@ -399,7 +399,7 @@
       if (ink) { // the dimension line beside the number, from tick to tick
         const seen = [];
         for (let d = 0; d <= h * 3.4; d++) for (const sg of d ? [1, -1] : [1]) { const v = Math.round(c[j] + sg * d); if (v < 1 || v >= K - 1 || seen.some(q => Math.abs(q - v) < 5)) continue;
-          const inText = Math.abs(v - c[j]) < ts[j] * 0.6, run = (dir) => { let a = inText ? (dir > 0 ? (ax ? w.y1 : w.x1) : (ax ? w.y0 : w.x0)) : c[i], b = v, miss = 0, end = a, n = 0; const tk = []; const lim = inText ? h * 1.2 : 5; for (a = Math.round(a); a > 0 && a < N - 1; a += dir) { let f = -1; for (const q of [0, 1, -1, 2, -2]) if (px(a, b + q)) { f = b + q; break; } if (f < 0) { if (++miss > (n ? 5 : lim)) break; continue; } miss = 0; n++; b = f; end = a; let u = 0, l = 0; while (u < h && px(a, b - u - 1)) u++; while (l < h && px(a, b + l + 1)) l++; if (u + l >= Math.max(6, h * 0.42) && u >= 2 && l >= 2) { const last = tk[tk.length - 1]; if (last && Math.abs(last.e - a) <= 3) last.e = a; else tk.push({ s: a, e: a }); } } return { end, n, tk: tk.map(q => (q.s + q.e) / 2) }; };
+          const inText = Math.abs(v - c[j]) < ts[j] * 0.6, run = (dir) => { let a = inText ? (dir > 0 ? (ax ? w.y1 : w.x1) : (ax ? w.y0 : w.x0)) : c[i], b = v, miss = 0, end = a, n = 0; const tk = []; const lim = inText ? h * 2.6 : 5; for (a = Math.round(a); a > 0 && a < N - 1; a += dir) { let f = -1; for (const q of [0, 1, -1, 2, -2]) if (px(a, b + q)) { f = b + q; break; } if (f < 0) { if (++miss > (n ? 5 : lim)) break; continue; } miss = 0; n++; b = f; end = a; let u = 0, l = 0; while (u < h && px(a, b - u - 1)) u++; while (l < h && px(a, b + l + 1)) l++; if (u + l >= Math.max(6, h * 0.42) && u >= 2 && l >= 2) { const last = tk[tk.length - 1]; if (last && Math.abs(last.e - a) <= 3) last.e = a; else tk.push({ s: a, e: a }); } } return { end, n, tk: tk.map(q => (q.s + q.e) / 2) }; };
           const l = run(-1), r = run(1); if (l.n + r.n < Math.max(h * 1.5, along * 0.35) || Math.min(l.n, r.n) < 3) continue; seen.push(v); if (!inText && wp(c[i], v) && th) continue; const k = 1 - d / (h * 12);
           const A = l.tk.length ? l.tk : [l.end], B = r.tk.length ? r.tk : [r.end]; o.push([B[0] - A[0], k]); if (l.tk.length || r.tk.length) o.push([r.end - l.end, k * 0.75]); if (B[1]) o.push([B[1] - A[0], k * 0.6]); if (A[1]) o.push([B[0] - A[1], k * 0.6]); }
       }
@@ -419,7 +419,7 @@
       const f = v => v.free ? 1 / UNIT[u] : 1, nice = !free ? 1 : votes.filter(v => v.free).every(v => v.n.every(n => u === 'mm' ? n >= 300 : u === 'cm' ? n >= 30 && n < 3000 : n < 100)) ? 1.05 : 0.6;
       for (const v of votes) for (const [r] of v.o) { const s = r * f(v), L = likely(s); if (!L) continue; let sc = 0, n = 0; for (const q of votes) { let m = 0; for (const [x, k] of q.o) m = Math.max(m, k * (1 - Math.abs(Math.log(x * f(q) / s)) / 0.035)); if (m > 0.3) { sc += m; n++; } } const g = sc * L * nice; if (!best || g > best.g) best = { g, sc, n, s, f }; }
     }
-    if (best && best.g >= (best.n > 1 ? 1 : 0.74)) { let a = 0, b = 0; for (const q of votes) { let m = 0, l = 0; for (const [x, k] of q.o) { const e = Math.log(x * best.f(q) / best.s), v = k * (1 - Math.abs(e) / 0.035); if (v > m) { m = v; l = e; } } if (m > 0.3) { a += l * m; b += m; } } return { ppm: best.s * Math.exp(b ? a / b : 0), from: 'read', reads: best.n }; }
+    if (best && best.g >= (best.n > 1 ? 1 : votes.some(v => !v.free && v.o.some(([x]) => Math.abs(Math.log(x / best.s)) < 0.02)) ? 0.62 : 0.74)) { let a = 0, b = 0; for (const q of votes) { let m = 0, l = 0; for (const [x, k] of q.o) { const e = Math.log(x * best.f(q) / best.s), v = k * (1 - Math.abs(e) / 0.035); if (v > m) { m = v; l = e; } } if (m > 0.3) { a += l * m; b += m; } } return { ppm: best.s * Math.exp(b ? a / b : 0), from: 'read', reads: best.n }; }
     if (ratio.length && pagePxPerM) return { ppm: pagePxPerM / ratio[0], from: 'read', reads: 1 };
     if (door) return { ppm: door / 0.9, from: 'doors', reads: 0 };
     return { ppm: Math.max(1, span / 10), from: 'guess', reads: 0 };

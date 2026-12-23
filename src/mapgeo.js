@@ -30,8 +30,8 @@
     });
     W.box = boxOf(W.floors.flatMap(f => f.walls)); const B = W.box; W.edge = { x0: B.x0 - YARD, x1: B.x1 + YARD, z0: B.z0 - YARD, z1: B.z1 + YARD };
     grid(W);
-    // each wall, and the strip that hides the edge of the slab above it
-    W.floors.forEach((f, i) => { for (const w of f.walls) { raise(W, w, f.th, i * fh, H); const L = hyp(w.b[0] - w.a[0], w.b[1] - w.a[1]), k = f.th / 2 / L, ex = (w.b[0] - w.a[0]) * k, ez = (w.b[1] - w.a[1]) * k; block(W, [w.a[0] - ex, w.a[1] - ez], [w.b[0] + ex, w.b[1] + ez], f.th, i * fh + H, (i + 1) * fh, 'wall'); } });
+    // each wall, and the slightly wider band that hides the edge of the slab above it
+    W.floors.forEach((f, i) => { for (const w of f.walls) { raise(W, w, f.th, i * fh, H); const L = hyp(w.b[0] - w.a[0], w.b[1] - w.a[1]), k = Math.max(f.th + 0.05, 0.33) / 2 / L, ex = (w.b[0] - w.a[0]) * k, ez = (w.b[1] - w.a[1]) * k; block(W, [w.a[0] - ex, w.a[1] - ez], [w.b[0] + ex, w.b[1] + ez], Math.max(f.th + 0.05, 0.33), i * fh + H, (i + 1) * fh, 'wall'); } });
     // low rails round the hole in the floor above each staircase, open where the stairs arrive
     for (const s of W.stairs) { const y = s.y1, T = 0.05, side = { n: [s.x0, s.z0, s.x1, s.z0], s: [s.x0, s.z1, s.x1, s.z1], w: [s.x0, s.z0, s.x0, s.z1], e: [s.x1, s.z0, s.x1, s.z1] }; for (const k in side) { if (k === s.up) continue; const [a, b, c, d] = side[k]; if (!W.floors[s.lv + 1].walls.some(w => near(w, (a + c) / 2, (b + d) / 2) < 0.35)) block(W, [a, b], [c, d], T, y, y + 0.95, 'rail'); } }
     W.start = begin(W); return W;
