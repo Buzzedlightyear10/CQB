@@ -37,7 +37,7 @@ Everything needed to rebuild the course at https://buzzedlightyear10.github.io/C
 | `sw_template.js`, `icon-*.png`, `hero.jpg` | Offline app (service worker), icons, and the original of picture 10 |
 | `audio_d/`, `audio_hi/` | Original narration, English (`bm_daniel`) and Hindi (`hm_psi`) |
 | `ttsd.py`, `ttsh.py`, `gen_new.py` | Narration generators (Kokoro TTS). `gen_new.py` makes only the clips that are missing |
-| `blender/cqb_build.py`, `scenes3d.json` | Blender builder for the films |
+| `blender/` | The films: `move.js` reads the movement, `cqb_build.py` builds the scenes, `render_films.py` renders them |
 | `desktop/` | Windows desktop app (Electron) |
 
 ## Editing a lesson
@@ -98,7 +98,16 @@ The second drives a built site in Chromium and needs Playwright. All sample draw
 
 ## Films
 
-Films are rendered in Blender (5.x) from `scenes3d.json` by `blender/cqb_build.py`, one MP4 per 3D scene (`<lesson>_<scene>.mp4`, 1280×800). Inside Blender: `cqb_build.start_queue([...scene ids...])`. Encode for the web with `process_films.sh` (adjust its paths), then put the results in `../f/`. If a lesson's 3D scene changes, its film has to be rendered again.
+One MP4 per 3D scene (`<lesson>_<scene>.mp4`, 1280×800, 24 a second), rendered in Blender by `blender/cqb_build.py`. How people move is read from the app's own 3D view, so films and live 3D always match. With Blender as a Python module (`pip install bpy`) no window or graphics card is needed:
+
+```bash
+# in src/, after a build; $B is any folder with room for about 100 MB
+node blender/move.js $B                                          # every joint, every frame -> $B/move, $B/scenes3d.json
+CQB_BLENDER=$B python blender/render_films.py $B/films           # about a second a frame on 4 cores; carries on if stopped
+CQB_BLENDER=$B python blender/render_films.py --still $B 2.2_1:.5   # one picture, to check a change
+```
+
+`$B/assets/index.json` says which pictures to use: `{"wall": {"diff": "<path>"}, "floor": …, "ground": …, "wood": …, "hdri_day": "plain", "hdri_night": "plain"}`. The four pictures are in `tex/`; `plain` is a sky without a picture. With no index, `cqb_build.py` downloads larger ones from Poly Haven. Put the finished films in `../f/`. If a lesson's 3D scene or the movement changes, its film has to be rendered again.
 
 ## Desktop app
 
