@@ -363,10 +363,10 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     U.w += ((m && UPRIGHT[name] ? 1 : 0) - U.w) * (snap ? 1 : 1 - Math.exp(-9 * dt)); const W1 = U.w < 0.002 ? 0 : U.w > 0.998 ? 1 : U.w, go = m ? m.w * W1 : 0;
     const free = !!q.free || !U.rifle; if (free) U.free(); if (U.fa) for (const i of [0, 2]) U.fa[i].visible = free; if (U.rifle) U.rifle.visible = !free;
     const alt = name === 'climb' ? Math.sin(t * 4.5) : 0, br = Math.sin(t * 1.7 + g.id), lean = m ? -m.lean * W1 : 0, hips = m ? m.hips * W1 : 0;
-    U.bob.position.set(P.dx, P.y + (m ? m.bob * W1 : 0), m ? m.lat * W1 : 0); U.bob.rotation.set(m ? m.roll * W1 : 0, hips, P.lean + lean);
-    U.upper.rotation.set(m ? -m.roll * W1 * 0.6 : 0, -hips, P.up + br * 0.008); U.upper.position.z = m ? -m.lat * W1 * 0.45 : 0;
+    U.bob.position.set(P.dx, P.y + (m ? m.bob * W1 : 0), m ? m.lat * W1 : 0); U.bob.rotation.set(m ? m.roll * W1 : 0, -hips, P.lean + lean); // motion.js turns toward rising yaw, the figure's rotation.y the other way
+    U.upper.rotation.set(m ? -m.roll * W1 * 0.6 : 0, hips, P.up + br * 0.008); U.upper.position.z = m ? -m.lat * W1 * 0.45 : 0;
     // the head stays level and looks into a turn before the body gets there; the weapon stays level too, and breathes
-    U.head.rotation.set(0, m ? m.head * W1 * 0.75 : 0, -lean * 0.8 - (UPRIGHT[name] ? P.up * 0.35 : 0)); U.comp = -lean; U.arms.position.y = 0.5 + br * 0.003 + Math.abs(m ? m.swing : 0) * W1 * 0.007; U.arms.rotation.y = (m ? m.swing * 0.012 * W1 : 0) + br * 0.002;
+    U.head.rotation.set(0, m ? -m.head * W1 * 0.75 : 0, -lean * 0.8 - (UPRIGHT[name] ? P.up * 0.35 : 0)); U.comp = -lean; U.arms.position.y = 0.5 + br * 0.003 + Math.abs(m ? m.swing : 0) * W1 * 0.007; U.arms.rotation.y = (m ? m.swing * 0.012 * W1 : 0) + br * 0.002;
     const lg = U.legs, still = 1 - go * 0.75;
     lg[0].rotation.set(0, 0, P.h0 * still + alt * 0.4); lg[1].rotation.set(0, 0, P.k0 * still - alt * 0.4); lg[2].rotation.set(0, 0, P.h1 * still - alt * 0.4); lg[3].rotation.set(0, 0, P.k1 * still + alt * 0.4); for (const f of U.feet) f.rotation.set(0, 0, 0);
     if (W1) {
@@ -1039,7 +1039,7 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
       const t = SG ? SG.at(dts) : opts.at !== undefined ? opts.at : S.once ? Math.min(tt, L) : tt % L; stepDyn(dyn, t);
       for (const A of actors) {
         // a plan is drawn in 1/32 m from the corner, a 3D scene in metres from the middle: the same path, moved by O
-        const a = A.a, [x, y] = kf(a.p, t), O = isM3 ? [0, 0] : W(0, 0); if (!A.move) A.move = window.CQBMotion.make(a.p, isM3 ? 1 : PX, isM3 ? (S.fh || FLOOR_H) : FLOOR_H);
+        const a = A.a, [x, y] = kf(a.p, t), O = isM3 ? [0, 0] : W(0, 0); if (!A.move) A.move = window.CQBMotion.make(a.p, isM3 ? 1 : PX, isM3 ? (S.fh || FLOOR_H) : FLOOR_H, { seed: actors.indexOf(A) });
         const m = A.move.state(t); m.x += O[0]; m.z += O[1]; for (const f of m.feet) { f.x += O[0]; f.z += O[1]; }
         const px = m.x, pz = m.z, base = !isM3 && a.lv && !m.y ? a.lv * FLOOR_H : 0; let py = m.y + base;
         if (A.g.userData.isDrone) { py += (a.air ? 0 : (a.alt || 3.2)) + 0.08 * Math.sin(t * 4); A.g.userData.rotors.forEach((r, i) => r.rotation.y = t * 40 + i); A.g.userData.shadow.position.set(px, 0.02, pz); }
