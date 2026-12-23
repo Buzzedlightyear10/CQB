@@ -266,7 +266,6 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;heigh
 #cover .cv{position:relative;z-index:1;width:100%;padding:0 var(--g) calc(6vh + env(safe-area-inset-bottom))}
 #cover h1{font:800 clamp(52px,min(10vw,17svh),150px)/.88 var(--disp);font-stretch:112%;letter-spacing:-.04em;text-transform:uppercase}#cover h1 span{display:block}
 #cover .go{margin-top:30px;border:0;background:#fff;color:#000;font:700 20px var(--body);min-height:62px;padding:0 36px;cursor:pointer}
-#cover .cvn{margin-top:18px;color:var(--soft);font-size:15.5px}
 
 /* ---- the first-time guide: one thing lit up, one white card beside it ---- */
 body:has(>.gd) #app{padding-bottom:60vh} /* so that a short page can still be moved clear of the card */
@@ -330,7 +329,7 @@ body:has(>.gd) #app{padding-bottom:60vh} /* so that a short page can still be mo
   .gd-card{padding:14px 18px 8px;width:min(440px,60vw)}.gd-card h2{font-size:22px}.gd-card p{margin:4px 0 8px;font-size:15.5px;line-height:1.38}.gd-b button{min-height:44px}
   .overlay{padding:12px}.dialog,.dialog.end{padding:18px 22px;max-width:760px}.dialog h3{font-size:23px}.opts{margin-top:12px}.opt{min-height:46px;padding:10px 16px;font-size:16.5px}
   .testv{padding-bottom:16px}.testv>h2{font-size:25px;max-width:60%}.testv>.opts{max-width:60%}.testv>.sub{margin-top:10px;font-size:15px}.result{margin-top:14px}.result .big{font-size:96px}.coin3{--cs:96px}
-  #cover h1 span{display:inline}#cover h1{font-size:min(9vw,76px);line-height:.92;max-width:7em}#cover .go{margin-top:16px;min-height:52px;font-size:18px}#cover .cvn{margin-top:10px;font-size:14px}#cover::before{background-position:60% 12%}
+  #cover h1 span{display:inline}#cover h1{font-size:min(9vw,76px);line-height:.92;max-width:7em}#cover .go{margin-top:16px;min-height:52px;font-size:18px}#cover::before{background-position:60% 12%}
 }
 
 /* ---- comfort and printing ---- */
