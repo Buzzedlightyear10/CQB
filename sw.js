@@ -1,6 +1,6 @@
 // Offline support for the CQB course website. Core files are cached on install;
 // narration is cached when played or when the reader saves a language for offline use.
-const CORE = 'cqb-core-69ebe74dd6', AUD = 'cqb-audio-v1';
+const CORE = 'cqb-core-cfba69ff3b', AUD = 'cqb-audio-v1';
 const CORE_FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-180.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CORE).then(c => c.addAll(CORE_FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
@@ -45,6 +45,8 @@ self.addEventListener('fetch', e => {
   const req = e.request, u = new URL(req.url);
   if (req.method !== 'GET' || u.origin !== location.origin) return;
   if (/\/a\/[eh]\//.test(u.pathname) || /\/f\/[^/]+\.mp4$/.test(u.pathname)) { e.respondWith(audio(e)); return; }
+  // The readers for Build a map never change under the same name; the page saves them in their own store.
+  if (/\/mk\/[^/]+$/.test(u.pathname)) { e.respondWith(caches.open('cqb-mapkit-v1').then(c => c.match(u.href).then(r => r || fetch(req)))); return; }
   if (req.mode === 'navigate') {
     // Only a good copy of the course page replaces the offline one: not an error or login page, or another file.
     const page = /(\/|\/index\.html)$/.test(u.pathname);
