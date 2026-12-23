@@ -136,7 +136,7 @@
   const land = (el, scroll) => { el.tabIndex = -1; el.focus({ preventScroll: !scroll }); };
   // Skip link: past the page's header to what the page is for. A plain "#main" link would be taken for a route.
   const skip = document.querySelector('.skip');
-  if (skip) skip.onclick = e => { e.preventDefault(); const el = ['.sh', '.ix > h2', '.testv h2', '.result', '.annexv .sub', '.kit .sub', '.mb .sub', '.mb-tools'].map(s => $(s, app)).find(Boolean); if (el) land(el, true); };
+  if (skip) skip.onclick = e => { e.preventDefault(); const el = ['.sh', '.pick h2', '.testv h2', '.result', '.annexv .sub', '.kit .sub', '.mb .sub', '.mb-tools'].map(s => $(s, app)).find(Boolean); if (el) land(el, true); };
 
   // ---- router ----
   const SITE = document.title;
@@ -145,15 +145,15 @@
   function route() {
     openView();
     const h = $('.ptitle, .kit h1', app);
-    document.title = h ? `${h.textContent.trim()} · CQB Training` : SITE;
-    const to = h || $('.hh h1', app);
+    document.title = h ? `${h.textContent.trim()}, CQB Training` : SITE;
+    const to = h || $('.mm h1', app);
     // Checked after the view is drawn on purpose: a view that has placed focus itself (a test question) keeps it.
     if (routed && to && !app.contains(document.activeElement)) land(to);
     routed = true;
   }
   function openView() {
     if (app.dataset.view === 'home') homeY = window.scrollY;
-    app.dataset.view = ''; document.body.classList.remove('home');
+    app.dataset.view = ''; document.body.classList.remove('home', 'focus'); closeFind(true); menu(false); if (window.Scroll) window.Scroll.stop();
     app.dataset.ok = '1';
     if (window.MapUI) window.MapUI.close();
     stopAudio(); clearDiagrams(); stop3D(); notice(''); say(''); if (skip) skip.inert = false;
@@ -161,21 +161,57 @@
     const h = location.hash.replace(/^#\/?/, '');
     const [a, b] = h.split('/');
     window.scrollTo(0, 0);
+    // The bar at the top stays on every page except a lesson or a test, where nothing should pull you away.
+    document.body.classList.toggle('focus', a === 'lesson' || a === 'test');
+    const at = a === 'map' ? 'map' : a === 'kit' ? 'kit' : a === 'ref' || a === 'annex' || a === 'grade' ? 'ref' : 'home';
+    document.querySelectorAll('#nav a').forEach(x => x.dataset.n === at ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current'));
+    backdrop(a === 'test' ? b || '1' : a === 'kit' ? 9 : a === 'ref' ? 5 : a === 'grade' || a === 'annex' ? 'E' : a === 'map' && !b ? 1 : null);
+    count();
     if (a === 'lesson' && b) return lessonView(b);
     if (a === 'test') return testView(b || '1');
     if (a === 'annex' && b) return annexView(b);
     if (a === 'kit') return kitView();
+    if (a === 'ref') return refView();
     if (a === 'grade') return gradeView();
     if (a === 'map' && window.MapUI) return window.MapUI.view(app, b);
     return homeView();
   }
   window.addEventListener('hashchange', route);
+
+  // ---- pictures ----
+  // One for each phase, plus E for the case studies. t = the small one on the phase strip.
+  const PICS = DATA.pics || {}, pic = (n, small) => PICS[(small ? 't' : '') + String(n).toLowerCase()] || '';
+  const pgbg = document.getElementById('pgbg');
+  // The picture behind a page. It fades from one page to the next.
+  function backdrop(n) {
+    const old = pgbg.lastElementChild, src = n === null ? '' : pic(n);
+    if (old && old.dataset.s === src) return;
+    if (old) { old.classList.remove('on'); setTimeout(() => old.remove(), 420); }
+    if (!src) return;
+    const i = document.createElement('i'); i.dataset.s = src; i.style.backgroundImage = `url(${src})`; if (String(n) === '10') i.className = 'tall'; pgbg.append(i); void i.offsetWidth; i.classList.add('on');
+  }
+
+  // ---- the bar: pages, lessons done, search, and a menu on phones ----
+  const bar = document.getElementById('bar'), mn = document.getElementById('mn');
+  const count = () => { const n = ALL.filter(l => prog.done[l.id]).length; document.getElementById('tot').innerHTML = `<b>${n}</b> of ${ALL.length} lessons`; };
+  function menu(on) {
+    if (on === document.body.classList.contains('menu')) return;
+    document.body.classList.toggle('menu', on); mn.setAttribute('aria-expanded', on); mn.textContent = on ? 'Close' : 'Menu'; app.inert = on;
+    if (on) $('#nav a').focus();
+  }
+  mn.onclick = () => menu(!document.body.classList.contains('menu'));
+  bar.addEventListener('click', e => { const a = e.target.closest('a'); if (!a) return; menu(false); if (a.getAttribute('href') === (location.hash || '#/')) { e.preventDefault(); window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' }); } });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('menu')) { menu(false); mn.focus(); } });
+  matchMedia('(min-width:861px) and (min-height:521px)').addEventListener('change', e => { if (e.matches) menu(false); });
+  document.getElementById('find').onclick = () => openFind();
+  const past = () => document.body.classList.toggle('scrolled', scrollY > innerHeight * 0.4); addEventListener('scroll', past, { passive: true }); past();
   (function cover() {
     const cv = document.getElementById('cover'); if (!cv) return;
     let seen = false; try { seen = sessionStorage.getItem('cqb-cover') === '1'; } catch (e) { }
     if (seen || location.hash.replace(/^#\/?/, '')) return;
     cv.hidden = false; const go = cv.querySelector('.go'); setTimeout(() => go.focus(), 50);
-    const close = () => { try { sessionStorage.setItem('cqb-cover', '1'); } catch (e) { } cv.classList.add('out'); setTimeout(() => { cv.hidden = true; }, 470); };
+    app.inert = bar.inert = true; // nothing behind the cover can be reached until it is opened
+    const close = () => { app.inert = bar.inert = false; try { sessionStorage.setItem('cqb-cover', '1'); } catch (e) { } cv.classList.add('out'); setTimeout(() => { cv.hidden = true; }, 470); };
     go.onclick = close; cv.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
   })();
   function stop3D() { try { window.CQB3D && window.CQB3D.unmount(); } catch (e) { } }
@@ -254,8 +290,7 @@
     function render() {
       const r = result();
       app.innerHTML = `<div class="kit grade">
-        <a class="back" href="#/">Course</a>
-        ${emblem('overwatch', 'pg-em')}
+        <a class="back" href="#/ref">Reference</a>
         <h1>Intelligence grading</h1>
         <p class="sub">${esc(G.intro)}</p>
         ${G.params.map(p => `<fieldset class="kf"><legend>${esc(p.name)} <span class="kmulti">${esc(p.q)}</span></legend><div class="chips">${p.opts.map(o => `<button type="button" class="chip" data-g="${p.id}" data-v="${o[0]}" aria-pressed="${st[p.id] === o[0]}"><b>${esc(o[0].length <= 1 ? o[0] : '')}</b> ${esc(o[1])}</button>`).join('')}</div></fieldset>`).join('')}
@@ -300,8 +335,6 @@
     function render() {
       const L = list();
       app.innerHTML = `<div class="kit">
-        <a class="back" href="#/">Course</a>
-        ${emblem('nvg', 'pg-em')}
         <h1>Mission checklist</h1>
         <p class="sub">${esc(K.intro)}</p>
         <div class="kform" ${st.built ? 'hidden' : ''}>${form()}<div class="row"><button class="btn primary" id="kbuild">Build my checklist</button></div></div>
@@ -331,58 +364,18 @@
     render();
   }
 
-  // ---- emblems ----
-  // The artwork in src/art-*.webp is embedded by the build as CSS variables. It is tinted through a mask,
-  // except the one that has its own colour.
-  const EMBLEM = { 0: 'boar', 1: 'arrows', 2: 'dagger', 3: 'sniper', 4: 'flag', 5: 'operator', 6: 'nvg', 7: 'spartan', 8: 'overwatch', 9: 'arrows', 10: 'operator', 11: 'dagger', E: 'memento' };
-  const ANNEX_EMBLEM = { A: 'boar', B: 'operator', C: 'nvg', D: 'spartan', E: 'memento', F: 'arrows' };
-  const emblem = (name, cls) => name ? `<i class="em ${name === 'flag' ? 'em-colour ' : ''}${cls}" style="--em:var(--art-${name})" aria-hidden="true"></i>` : '';
+  // ---- challenge coin ----
+  // Struck when a phase's gate test is passed. Real edges: a stack of discs between two faces.
+  const coin3 = g => { const t = prog.tests && prog.tests[g.n], Q = DATA.tests[g.n]; return `<span class="c3">${[-4, -3, -2, -1, 0, 1, 2, 3, 4].map(z => `<i class="ce" style="--z:${z}"></i>`).join('')}<span class="cb"><span>${t ? `${Math.min(t.best, Q.length)} of ${Q.length}` : ''}</span></span><span class="cf"><span>${g.n}</span></span></span>`; };
 
-  // ---- challenge coins ----
-  // One for each phase, earned by passing its gate test. Real edges: a stack of discs between two faces.
-  const coin3 = g => { const t = prog.tests && prog.tests[g.n], Q = DATA.tests[g.n]; return `<span class="c3">${[-4, -3, -2, -1, 0, 1, 2, 3, 4].map(z => `<i class="ce" style="--z:${z}"></i>`).join('')}<span class="cb"><span><b>${g.n}</b>${t ? `${Math.min(t.best, Q.length)} of ${Q.length}` : ''}</span></span><span class="cf"><span><i class="em" style="--em:var(--art-${EMBLEM[g.n]})"></i></span></span></span>`; };
-  const rackCoin = g => passed(g.n)
-    ? `<li><button type="button" class="coin got" data-tilt="16" aria-pressed="false" aria-label="Phase ${g.n}, ${esc(g.name)}: coin earned. Turn it over"><span class="pit" aria-hidden="true">${coin3(g)}</span><span class="coin-n">${esc(g.name)}</span></button></li>`
-    : `<li><a class="coin" href="#/test/${g.n}" aria-label="Phase ${g.n}, ${esc(g.name)}: take the gate test to earn this coin"><span class="pit" aria-hidden="true">${emblem(EMBLEM[g.n], '')}</span><span class="coin-n">${esc(g.name)}</span></a></li>`;
-  app.addEventListener('click', e => { const c = e.target.closest('.coin.got'); if (!c) return; const on = c.getAttribute('aria-pressed') !== 'true'; c.classList.add('flip'); c.setAttribute('aria-pressed', on); setTimeout(() => c.classList.remove('flip'), 800); });
-
-  // ---- things that lean toward the pointer ----
-  const finePointer = !reduce && window.matchMedia && matchMedia('(hover:hover) and (pointer:fine)').matches;
-  if (finePointer) {
-    let held = null; const drop = () => { if (held) { held.style.removeProperty('--rx'); held.style.removeProperty('--ry'); held = null; } };
-    app.addEventListener('pointermove', e => {
-      const el = e.target.closest('.lc,.annex li>a,.gatecard,.coin.got'); if (el !== held) drop(); if (!el || el.classList.contains('flip')) return; held = el;
-      const r = el.getBoundingClientRect(), a = +(el.dataset.tilt || Math.min(7, 1700 / r.width));
-      el.style.setProperty('--ry', ((e.clientX - r.left) / r.width - 0.5) * 2 * a + 'deg'); el.style.setProperty('--rx', (0.5 - (e.clientY - r.top) / r.height) * 2 * a + 'deg');
-    });
-    app.addEventListener('pointerleave', drop);
-  }
   // A light tap in the hand on phones that can do it.
-  if (!reduce && navigator.vibrate) document.addEventListener('click', e => { if (document.documentElement.classList.contains('m') && e.target.closest('button,.btn,.hh-go,.lc,.gatecard')) try { navigator.vibrate(8); } catch (er) { } });
-
-  // The torch on the home page: sweeps in once, then follows the pointer. The title's shadow falls away from it.
-  function torch(hh) {
-    const rest = () => innerWidth < 760 ? [0.62, 0.52] : [0.72, 0.5], h1 = $('h1', hh);
-    let [x, y] = reduce ? rest() : [-0.15, 0.2], [tx, ty] = rest(), raf = 0, last = 0;
-    const draw = () => {
-      const r = hh.getBoundingClientRect(), t = h1.getBoundingClientRect(), px = x * r.width, py = y * r.height;
-      const dx = t.left - r.left + t.width / 2 - px, dy = t.top - r.top + t.height / 2 - py, d = Math.hypot(dx, dy) || 1, k = Math.min(1, d / 260) * (innerWidth < 760 ? 0.5 : 1);
-      for (const [n, v] of [['--mx', px + 'px'], ['--my', py + 'px'], ['--sx', (dx / d * k).toFixed(3)], ['--sy', (dy / d * k).toFixed(3)]]) hh.style.setProperty(n, v);
-    };
-    // Eased by the clock, not by the frame, so it keeps up on slow phones too.
-    const step = now => { raf = 0; if (!hh.isConnected) return; const f = reduce ? 1 : 1 - Math.exp(-Math.min(100, last ? now - last : 16) / 210); last = now; x += (tx - x) * f; y += (ty - y) * f; draw(); if (Math.abs(tx - x) + Math.abs(ty - y) > 0.002) raf = requestAnimationFrame(step); else last = 0; };
-    const go = (a, b) => { tx = a; ty = b; if (!raf) raf = requestAnimationFrame(step); };
-    const at = e => { const r = hh.getBoundingClientRect(); go((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); };
-    hh.addEventListener('pointermove', at, { passive: true }); hh.addEventListener('pointerdown', at, { passive: true });
-    hh.addEventListener('pointerleave', () => go(...rest()));
-    draw(); go(...rest());
-  }
+  if (!reduce && navigator.vibrate) document.addEventListener('click', e => { if (document.documentElement.classList.contains('m') && e.target.closest('button,.btn,.lr')) try { navigator.vibrate(8); } catch (er) { } });
 
   // ---- home ----
   const CASES = DATA.cases || [];
-  // What the course index lists: every phase, then the case studies.
+  // What the menu lists: every phase, then the case studies.
   const GROUPS = DATA.phases.concat(CASES.length ? [{ n: 'E', name: 'Case studies', full: CASES, aim: 'Operations from the 21st century, each a short narrated briefing: the situation, what happened and the lessons for your training.' }] : []);
-  // The index remembers where you were: the phase, the search and filter, and how far down the page.
+  // The menu remembers where you were: the phase, the search and filter, and how far down the page.
   const ix = { phase: null, q: '', f: 'all' };
   let homeY = 0;
   try { ix.phase = sessionStorage.getItem('cqb-phase'); } catch (e) { }
@@ -408,230 +401,158 @@
     return { hit: (scenes.find(s => rest.some(w => s[1].includes(w))) || [''])[0] };
   }
 
-  function lessonCard(l, hit, words) {
-    const done = !!prog.done[l.id];
-    return `<li><a class="lc${done ? ' done' : ''}" href="#/lesson/${l.id}">
-      <span class="lc-num">${numOf(l)}</span>
-      <span class="lc-body">
-        <span class="lc-title">${mark(l.title, words)}</span>
-        <span class="lc-aim">${hit ? `In the scene: ${mark(hit, words)}` : mark(l.aim, words)}</span>
-        <span class="lc-tags">${done ? '<span class="tg ok">✓ Done</span>' : ''}<span class="tg">${l.scenes.length} scenes</span>${has3D(l) ? '<span class="tg d3">3D</span>' : ''}${l.when ? `<span class="tg">${esc(l.when)}</span>` : ''}</span>
-      </span></a></li>`;
-  }
+  const TICK = '<svg class="ok" viewBox="0 0 20 20" role="img" aria-label="Done"><path d="M3 10.5l4.5 4.5L17 5"/></svg>';
+  // One lesson in a list. `tag` is what the row offers (Start, Resume); `hit` names the scene a search word was found in.
+  const lessonRow = (l, tag, hit, words = []) => { const done = !!prog.done[l.id]; return `<li><a class="lr${tag ? ' now' : done ? ' done' : ''}" href="#/lesson/${l.id}"><span class="no">${numOf(l)}</span><span class="tt">${mark(l.title, words)}${hit ? `<small>In the scene: ${mark(hit, words)}</small>` : ''}</span><span class="rt${l.when && !tag && !done ? ' when' : ''}">${tag || (done ? TICK : l.when ? esc(l.when) : '')}</span></a></li>`; };
+  const SHORT = { 0: 'Weapons', 1: 'Foundations', 2: 'Pairs and teams', 3: 'Buildings', 4: 'Streets', 5: 'Cities', 6: 'Underground', 7: 'Special ops', 8: 'Specialists', 9: 'The mission', 10: 'Full operator', 11: 'Validation', E: 'Case studies' };
 
-  function phasePanel(g) {
-    const built = !!g.full, total = built ? g.full.length : g.lessons.length, d = built ? doneIn(g) : 0;
-    const i = GROUPS.indexOf(g), prev = GROUPS[i - 1], next = GROUPS[i + 1];
-    const undone = built && g.full.find(l => !prog.done[l.id]);
-    const Q = g.n !== 'E' && built && DATA.tests[g.n], t = Q && prog.tests && prog.tests[g.n];
-    const step = (p, label) => p ? `<button type="button" class="btn" data-go="${p.n}">${label}</button>` : '<span></span>';
-    return `<div class="pn-top">${emblem(EMBLEM[g.n], 'pn-em')}
-      <header class="pn-head">
-        <span class="pn-n" aria-hidden="true">${g.n === 'E' ? 'E' : String(g.n).padStart(2, '0')}</span>
-        <div><p class="pn-kicker">${g.n === 'E' ? 'Annex E' : `Phase ${g.n}, ${g.weeks} weeks`}</p><h3>${esc(g.name)}</h3></div>
-      </header>
-      <p class="pn-aim">${esc(g.aim)}</p>
-      ${built ? `<div class="pn-prog"><div class="kprog"><div style="width:${total ? 100 * d / total : 0}%"></div></div><span>${d} of ${total} done</span>${d && undone ? `<a class="btn small primary" href="#/lesson/${undone.id}">Continue</a>` : ''}</div>` : '<p><span class="tag soon">Coming in a later stage</span></p>'}
-      </div>
-      ${built ? `<ul class="lcs">${g.full.map(l => lessonCard(l, null, [])).join('')}</ul>`
-        : `<ol class="lessons soonlist">${g.lessons.map((x, k) => `<li><span class="lid">${g.n}.${k + 1}</span><span class="lt">${esc(x)}</span></li>`).join('')}</ol>`}
-      ${Q ? `<a class="gatecard${passed(g.n) ? ' done' : ''}" href="#/test/${g.n}">
-        <span class="gc-k">${passed(g.n) ? '✓ Gate passed' : 'Gate test'}</span><span class="gc-s">${t ? `Best ${t.best} of ${Q.length}` : `${Q.length} questions`} ›</span>
-        <span class="gc-g">${esc(g.gate)}</span></a>` : ''}
-      ${vidList((DATA.videos && DATA.videos.phase && DATA.videos.phase[g.n]) || [], 'Watch: reference videos for this phase')}
-      <div class="pager">${step(prev, prev ? `‹ ${groupName(prev)}` : '')}${step(next, next ? `${groupName(next)} ›` : '')}</div>`;
-  }
-
-  function searchPanel(found, words) {
-    const n = found.reduce((a, f) => a + f.rows.length, 0);
-    const what = `${n} ${n === 1 ? 'lesson' : 'lessons'}${words.length ? ` for “${esc(ix.q.trim())}”` : ''}${ix.f !== 'all' ? ` · ${FILTERS.find(f => f[0] === ix.f)[1]}` : ''}`;
-    return `<div class="rs-top"><p>${what}</p><button type="button" class="btn small" data-clear>Clear</button></div>
-      ${n ? found.filter(f => f.rows.length).map(f => `<section class="rs"><h3><button type="button" data-go="${f.g.n}">${f.g.n === 'E' ? '' : `${groupName(f.g)} · `}${esc(f.g.name)}</button></h3><ul class="lcs">${f.rows.map(r => lessonCard(r.l, r.hit, words)).join('')}</ul></section>`).join('')
-        : `${emblem('overwatch', 'nf-em')}<p class="none-found">Nothing matches. ${ix.f === 'done' ? 'Finished lessons appear here.' : 'Try a shorter word, or clear the filter.'}</p>`}`;
-  }
-
-  // The index: phase list on the side (a strip on a phone), lesson cards beside it.
-  function courseIndex(sec) {
-    const rail = $('.ix-rail', sec), panel = $('.ix-panel', sec), bar = $('.ix-bar', sec), input = $('#q', sec);
-    const current = () => GROUPS.find(g => String(g.n) === ix.phase);
-    if (!current()) setPhase(nextUp().phase);
-    const strip = () => getComputedStyle(rail).flexDirection === 'row';
-    // keep the chosen phase in sight in the list without moving the page
-    const reveal = () => { const b = $('.ph[aria-selected="true"]', rail); if (!b) return; const r = rail.getBoundingClientRect(), c = b.getBoundingClientRect(); if (strip()) rail.scrollLeft += c.left - r.left - (r.width - c.width) / 2; else if (c.top < r.top || c.bottom > r.bottom) rail.scrollTop += c.top - r.top - (r.height - c.height) / 2; };
-    let sayT = 0;
-    function draw(animate) {
-      const words = terms(), find = searching();
-      const found = find ? GROUPS.filter(g => g.full).map(g => ({ g, rows: g.full.filter(passes).map(l => { const m = match(l, g, words); return m && { l, hit: m.hit }; }).filter(Boolean) })) : [];
-      rail.innerHTML = GROUPS.map(g => {
-        const total = (g.full || g.lessons).length, d = doneIn(g), on = !find && String(g.n) === ix.phase, hits = find ? ((found.find(f => f.g === g) || {}).rows || []).length : 0;
-        const sub = find ? `${hits} ${hits === 1 ? 'match' : 'matches'}` : `${d} of ${total} done${g.n !== 'E' && passed(g.n) ? ' · gate ✓' : ''}`;
-        return `<button type="button" role="tab" class="ph${find && !hits ? ' none' : ''}" data-ph="${g.n}" aria-selected="${on}" tabindex="${on || (find && g === GROUPS[0]) ? 0 : -1}" style="--p:${total ? 100 * d / total : 0}">
-          <span class="ring"><b>${g.n}</b></span><span class="ph-name">${esc(g.name)}</span><span class="ph-sub">${sub}</span></button>`;
-      }).join('');
-      panel.innerHTML = find ? searchPanel(found, words) : phasePanel(current());
-      // Announce the number of results once typing pauses, not the whole list on every key.
-      clearTimeout(sayT); if (find) { const n = found.reduce((a, f) => a + f.rows.length, 0); sayT = setTimeout(() => { if (sec.isConnected) say(n ? `${n} ${n === 1 ? 'lesson' : 'lessons'} found` : 'No lessons found'); }, 600); } else say('');
-      panel.classList.remove('enter'); if (animate && !reduce) { void panel.offsetWidth; panel.classList.add('enter'); }
-      sec.querySelectorAll('.ix-chips button').forEach(b => b.setAttribute('aria-pressed', b.dataset.f === ix.f));
-      $('.ix-select', sec).value = ix.f;
-      reveal();
-    }
-    // after a change, bring the top of the list back if it has scrolled away under the search bar
-    const toTop = () => { const off = bar.offsetHeight + (strip() ? rail.offsetHeight : 0) + 8, top = $('.ix-body', sec).getBoundingClientRect().top - (strip() ? rail.offsetHeight : 0); if (top < off - 12) window.scrollTo({ top: window.scrollY + top - bar.offsetHeight - 4, behavior: reduce ? 'auto' : 'smooth' }); };
-    const open = (n, focus) => { setPhase(n); ix.q = input.value = ''; ix.f = 'all'; draw(true); toTop(); if (focus) $('.ph[aria-selected="true"]', rail).focus({ preventScroll: true }); };
-    const clear = () => { ix.q = input.value = ''; ix.f = 'all'; draw(true); };
-    const filter = f => { ix.f = f; draw(true); toTop(); };
-    sec.addEventListener('click', e => {
-      const b = e.target.closest('button'); if (!b) return;
-      if (b.dataset.ph !== undefined) open(b.dataset.ph);
-      else if (b.dataset.go !== undefined) open(b.dataset.go);
-      else if (b.dataset.f !== undefined) filter(b.dataset.f);
-      else if (b.hasAttribute('data-clear')) { clear(); if (!matchMedia('(pointer:coarse)').matches) input.focus(); }
-    });
-    $('.ix-select', sec).onchange = e => filter(e.target.value);
-    input.oninput = () => { ix.q = input.value; draw(false); toTop(); };
-    input.onkeydown = e => {
-      const first = $('.lc', panel);
-      if (e.key === 'Escape') { e.preventDefault(); clear(); }
-      else if (e.key === 'Enter' && first && searching()) first.click();
-      else if (e.key === 'ArrowDown' && first) { e.preventDefault(); first.focus(); }
+  // ---- search: a full screen over whatever page you are on ----
+  let findBox = null, findFrom = null;
+  function openFind() {
+    if (findBox) return;
+    menu(false); findFrom = document.activeElement;
+    findBox = document.createElement('div'); findBox.className = 'find'; findBox.setAttribute('role', 'dialog'); findBox.setAttribute('aria-modal', 'true'); findBox.setAttribute('aria-label', 'Search lessons');
+    findBox.innerHTML = `<div class="find-in"><div class="find-top"><input type="search" id="q" placeholder="Search lessons" aria-label="Search lessons and scenes" autocomplete="off" enterkeyhint="search" value="${esc(ix.q)}"><button type="button" class="find-x">Close</button></div>
+      <div class="tabs" role="group" aria-label="Show">${FILTERS.map(([v, t]) => `<button type="button" data-f="${v}">${t}</button>`).join('')}</div><div class="find-out"></div></div>`;
+    document.body.append(findBox); app.inert = bar.inert = true; document.body.classList.add('finding');
+    const input = $('#q', findBox), out = $('.find-out', findBox); let sayT = 0;
+    const draw = () => {
+      const words = terms(); findBox.querySelectorAll('[data-f]').forEach(b => b.setAttribute('aria-pressed', b.dataset.f === ix.f)); clearTimeout(sayT);
+      if (!searching()) { out.innerHTML = '<p class="none-found">Type a word such as “stairs”, “drone” or “tourniquet”.</p>'; return; }
+      const found = GROUPS.filter(g => g.full).map(g => ({ g, rows: g.full.filter(passes).map(l => { const m = match(l, g, words); return m && { l, hit: m.hit }; }).filter(Boolean) })).filter(f => f.rows.length);
+      const n = found.reduce((a, f) => a + f.rows.length, 0), said = n ? `${n} ${n === 1 ? 'lesson' : 'lessons'}` : 'Nothing matches.';
+      out.innerHTML = `<p class="none-found">${said}${n ? '' : ix.f === 'done' ? ' Finished lessons appear here.' : ' Try a shorter word, or show all lessons.'}</p>` + found.map(f => `<h2>${esc(f.g.name)}</h2><ol class="ls">${f.rows.map(r => lessonRow(r.l, '', r.hit, words)).join('')}</ol>`).join('');
+      // Announced once typing pauses, not on every key.
+      sayT = setTimeout(() => say(said), 600);
     };
-    panel.addEventListener('keydown', e => {
-      if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || !e.target.classList.contains('lc')) return;
-      e.preventDefault(); const all = [...panel.querySelectorAll('.lc')], k = all.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1);
-      if (k < 0) input.focus(); else if (all[k]) all[k].focus();
+    input.oninput = () => { ix.q = input.value; draw(); findBox.scrollTop = 0; };
+    findBox.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { ix.f = b.dataset.f; draw(); });
+    $('.find-x', findBox).onclick = () => closeFind();
+    findBox.addEventListener('keydown', e => {
+      const all = [...out.querySelectorAll('.lr')], k = all.indexOf(document.activeElement);
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFind(); }
+      else if (e.key === 'Enter' && e.target === input && all[0] && searching()) all[0].click();
+      else if (e.key === 'ArrowDown' && all[k + 1]) { e.preventDefault(); all[k + 1].focus(); }
+      else if (e.key === 'ArrowUp' && k >= 0) { e.preventDefault(); (all[k - 1] || input).focus(); }
     });
-    rail.addEventListener('keydown', e => {
-      const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (!step || !e.target.dataset.ph) return;
-      e.preventDefault(); const k = GROUPS.findIndex(g => String(g.n) === e.target.dataset.ph) + step; if (GROUPS[k]) open(GROUPS[k].n, true);
-    });
-    // on a phone, swipe the lesson list sideways to move between phases
-    let sx = null, sy = 0;
-    panel.addEventListener('touchstart', e => { sx = e.touches.length === 1 && !searching() ? e.touches[0].clientX : null; sy = e.touches[0].clientY; }, { passive: true });
-    panel.addEventListener('touchend', e => {
-      if (sx === null) return; const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; sx = null;
-      const g = Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.6 && GROUPS[GROUPS.indexOf(current()) + (dx < 0 ? 1 : -1)];
-      if (g) open(g.n);
-    }, { passive: true });
-    const measure = () => sec.style.setProperty('--barh', bar.offsetHeight + 'px');
-    measure(); if (window.ResizeObserver) new ResizeObserver(measure).observe(bar);
-    draw(false);
+    // a result for the page already open would not change the address, so close here too
+    out.addEventListener('click', e => { if (e.target.closest('a')) closeFind(true); });
+    draw(); input.focus(); input.select();
   }
+  function closeFind(quiet) {
+    if (!findBox) return;
+    findBox.remove(); findBox = null; app.inert = bar.inert = false; document.body.classList.remove('finding');
+    if (!quiet && findFrom && findFrom.isConnected) findFrom.focus({ preventScroll: true });
+  }
+
+  // ---- the main menu: a picture for each phase, its lessons, and the strip of phases ----
+  function mainMenu(mm) {
+    const pick = $('.pick', mm), strip = $('.tiles', mm), bgs = $('.bgs', mm), tiles = [...strip.children];
+    const at = () => GROUPS.findIndex(g => String(g.n) === ix.phase);
+    if (at() < 0) setPhase(nextUp().phase);
+    const layer = i => { const el = bgs.children[i]; if (el && !el.style.backgroundImage) el.style.backgroundImage = `url(${pic(GROUPS[i].n)})`; return el; };
+    const lessons = g => {
+      const last = g.full.find(l => l.id === prog.last && !prog.done[l.id]), next = last || g.full.find(l => !prog.done[l.id]), begun = g.full.some(l => prog.done[l.id] || l.id === prog.last);
+      const Q = g.n !== 'E' && DATA.tests[g.n], t = Q && prog.tests && prog.tests[g.n], won = Q && passed(g.n), V = (DATA.videos && DATA.videos.phase && DATA.videos.phase[g.n]) || [];
+      return g.full.map(l => lessonRow(l, l === next ? (begun ? 'Resume' : 'Start') : '')).join('') +
+        (Q ? `<li class="gate"><a class="lr${won ? ' done' : !next ? ' now' : ''}" href="#/test/${g.n}"><span class="no"></span><span class="tt">Gate test<small>${esc(g.gate)}</small></span><span class="rt">${won ? TICK : t ? `Best ${t.best} of ${Q.length}` : `${Q.length} questions`}</span></a></li>` : '') +
+        (V.length ? `<li class="vli">${vidList(V, 'Reference videos')}</li>` : '');
+    };
+    function choose(n, how) {
+      const i = (n + GROUPS.length) % GROUPS.length, g = GROUPS[i], was = pick.dataset.i; if (was === String(i) && how !== 'first') return;
+      setPhase(g.n); pick.dataset.i = i; layer(i); [...bgs.children].forEach((e, k) => e.classList.toggle('on', k === i));
+      pick.innerHTML = `<h2 id="pickh">${esc(g.name.split(':')[0])}</h2><p class="aim">${esc(g.aim)}</p><ol class="ls">${lessons(g)}</ol>`;
+      if (!reduce && how !== 'first') { pick.classList.remove('l', 'r'); void pick.offsetWidth; pick.classList.add(how === 'back' || (how !== 'on' && i < +was) ? 'l' : 'r'); }
+      tiles.forEach((b, k) => { b.setAttribute('aria-selected', k === i); b.tabIndex = k === i ? 0 : -1; });
+      const ls = $('.ls', pick), now = $('.lr.now', pick); if (now && now.offsetTop + now.offsetHeight > ls.clientHeight * 0.8) ls.scrollTop = now.parentNode.offsetTop - ls.clientHeight * 0.3;
+      centre(how === 'first'); if (how === 'focus') tiles[i].focus({ preventScroll: true }); if (how && how !== 'first') say(`${g.name}, ${doneIn(g)} of ${g.full.length} lessons done`);
+    }
+    // keep the chosen tile in the middle of the strip on a phone; the tile itself is still growing, so aim for its end size
+    const centre = quick => { const b = tiles[at()]; if (strip.scrollWidth > strip.clientWidth + 2) strip.scrollTo({ left: b.offsetLeft - (strip.clientWidth - b.offsetWidth) / 2, behavior: quick || reduce ? 'auto' : 'smooth' }); };
+    strip.addEventListener('click', e => { const b = e.target.closest('button'); if (b) choose(tiles.indexOf(b), 'click'); });
+    strip.addEventListener('transitionend', e => { if (e.propertyName.startsWith('flex')) centre(); });
+    // have the next picture ready before it is asked for
+    const warm = i => { const g = GROUPS[(i + GROUPS.length) % GROUPS.length]; new Image().src = pic(g.n); };
+    strip.addEventListener('pointerover', e => { const b = e.target.closest('button'); if (b) warm(tiles.indexOf(b)); });
+    mm.keys = e => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return; const el = document.activeElement, side = { ArrowRight: 1, ArrowLeft: -1 }[e.key], up = { ArrowDown: 1, ArrowUp: -1 }[e.key], rows = [...pick.querySelectorAll('.lr')], k = rows.indexOf(el);
+      if (side && scrollY < 80) { e.preventDefault(); choose(at() + side, strip.contains(el) ? 'focus' : side < 0 ? 'back' : 'on'); warm(at() + side); }
+      else if (up && k >= 0 && rows[k + up]) { e.preventDefault(); rows[k + up].focus(); }
+      else if (e.key === 'Enter' && scrollY < 80 && (el === document.body || el.tagName === 'H1') && $('.lr.now', pick)) $('.lr.now', pick).click();
+    };
+    // swipe the page sideways to change phase
+    let sx = null, sy = 0;
+    mm.addEventListener('touchstart', e => { sx = e.touches.length === 1 && !e.target.closest('.tiles') ? e.touches[0].clientX : null; sy = e.touches[0].clientY; }, { passive: true });
+    mm.addEventListener('touchend', e => { if (sx === null) return; const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; sx = null; if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.5) choose(at() + (dx < 0 ? 1 : -1), dx < 0 ? 'on' : 'back'); }, { passive: true });
+    // the picture shifts a little with the mouse, as if there were depth behind the menu
+    if (finePointer) mm.addEventListener('pointermove', e => { bgs.style.setProperty('--px', (0.5 - e.clientX / innerWidth) * 26 + 'px'); bgs.style.setProperty('--py', (0.5 - e.clientY / innerHeight) * 16 + 'px'); }, { passive: true });
+    if (window.ResizeObserver) { let w = 0; new ResizeObserver(() => { if (w !== strip.clientWidth) { w = strip.clientWidth; centre(true); } }).observe(strip); }
+    choose(at(), 'first'); setTimeout(() => { warm(at() + 1); warm(at() - 1); }, 900);
+    return n => { choose(GROUPS.findIndex(g => String(g.n) === String(n)), 'click'); window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' }); };
+  }
+  const finePointer = !reduce && window.matchMedia && matchMedia('(hover:hover) and (pointer:fine)').matches;
 
   function homeView() {
-    const doneCount = ALL.filter(l => prog.done[l.id]).length, gates = BUILT.filter(p => passed(p.n)).length;
-    const nu = nextUp(), started = doneCount > 0 || !!prog.last;
-    const weeks = DATA.phases.reduce((a, p) => a + p.weeks, 0);
+    const doneCount = ALL.filter(l => prog.done[l.id]).length, gates = BUILT.filter(p => passed(p.n)).length, nu = nextUp(), started = doneCount > 0 || !!prog.last;
     app.dataset.view = 'home'; document.body.classList.add('home');
+    const entry = (DATA.phases.find(p => p.n === 2) || {}).full, sc = entry && entry[1] && entry[1].scenes[1];
     app.innerHTML = `
-    <header class="hh">
-      <div class="hh-art" aria-hidden="true"><i class="beam"></i><div class="ops"><i class="eye" style="left:23.7%;top:68.1%"></i><i class="eye" style="left:33%;top:67.4%"></i><i class="eye late" style="left:63.4%;top:74.1%"></i><i class="eye late" style="left:72.4%;top:73.7%"></i></div></div>
-      <div class="hh-wall" aria-hidden="true"></div><div class="hh-torch" aria-hidden="true"></div>
-      <div class="hh-in">
-        <div class="hh-top">
-          <p class="kicker">${DATA.phases.length} phases, ${weeks} weeks, ${ALL.length} narrated lessons</p>
-          <h1>Close Quarter <span>Battle</span></h1>
-          <p class="lede">${esc(DATA.sub)}. Built for trainees with no experience at all.</p>
-        </div>
-        <div class="hh-act">
-          <a class="hh-go" href="#/lesson/${nu.id}"><span><b>${started ? 'Resume' : `Start phase ${BUILT[0].n}`}</b><small>${numOf(nu)} · ${esc(nu.title)}</small></span><i aria-hidden="true">▶</i></a>
-          <div class="row">
-            <button class="btn" data-jump=".ix">Course index</button>
-            <button class="btn" id="intro">Play the introduction</button>
-            <a class="btn" href="#/map">Build a map</a>
-            <a class="btn" href="#/kit">Mission checklist</a>
-          </div>
-          <div class="hh-prog"><div class="sticks" aria-hidden="true">${BUILT.map(p => `<i class="${passed(p.n) ? 'on' : ''}" style="--p:${doneIn(p) / p.full.length}"></i>`).join('')}</div><p><b>${doneCount}</b> of ${ALL.length} lessons done, <b>${gates}</b> of ${BUILT.length} gates passed</p></div>
-        </div>
-      </div>
-    </header>
-
-    <section class="ix">
-      <h2>Course index</h2>
-      <p class="sub">Pick a phase, or search every lesson, scene and case study.</p>
-      <div class="ix-bar">
-        <label class="ix-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg><input type="search" id="q" placeholder="Search lessons" aria-label="Search lessons and scenes" autocomplete="off" value="${esc(ix.q)}"><kbd>/</kbd></label>
-        <div class="ix-chips" role="group" aria-label="Filter lessons">${FILTERS.map(([v, t]) => `<button type="button" data-f="${v}">${t}</button>`).join('')}</div>
-        <select class="ix-select" aria-label="Filter lessons">${FILTERS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>
-      </div>
-      <div class="ix-body">
-        <div class="ix-rail" role="tablist" aria-label="Phases" aria-orientation="vertical"></div>
-        <div class="ix-panel" role="tabpanel"></div>
-      </div>
+    <section class="mm">
+      <div class="bgs" aria-hidden="true">${GROUPS.map(g => `<i${g.n === 10 ? ' class="tall"' : ''}></i>`).join('')}</div>
+      <h1 class="sr">Close Quarter Battle training course</h1>
+      <div class="pick" role="tabpanel" id="pick" aria-labelledby="pickh"></div>
+      <div class="tiles" role="tablist" aria-label="Phases">${GROUPS.map(g => `<button type="button" role="tab" aria-controls="pick" aria-label="${g.n === 'E' ? '' : `Phase ${g.n}, `}${esc(g.name)}${g.n !== 'E' && passed(g.n) ? ', gate passed' : ''}"><i style="background-image:url(${pic(g.n, true)})"></i>${g.n !== 'E' && passed(g.n) ? TICK : ''}<span><b>${g.n}</b>${SHORT[g.n] || esc(g.name)}</span></button>`).join('')}</div>
+      <p class="keys" aria-hidden="true"><span><kbd>←</kbd><kbd>→</kbd>Change phase</span><span><kbd>Enter</kbd>${started ? 'Resume' : 'Start'}</span><span><kbd>/</kbd>Search</span></p>
     </section>
 
-    <section class="rack">
-      <h2>Challenge coins</h2>
-      <p class="sub">${gates ? `You have earned ${gates} of ${BUILT.length}. Press a coin to turn it over.` : 'Pass a phase’s gate test to earn its coin.'}</p>
-      <ul class="rack-tray">${BUILT.map(rackCoin).join('')}</ul>
+    <section class="sc"><div class="sc-in"><div class="sc-v" aria-hidden="true"></div><h2 class="sr">How a drill looks</h2>
+      ${['Every drill in 3D, before you walk it.', 'One and two take the deep points.', 'Three and four take the points near the door.', 'Every sector covered, no muzzle on a friend.'].map(t => `<p class="sc-t">${t}</p>`).join('')}
+      <div class="rail" aria-hidden="true"><i></i><i></i><i></i><i></i></div></div></section>
+
+    <section class="rise"><div class="rise-in"><div><h2>Turn a drawing into a building.</h2><p>Upload a blueprint or a hand sketch of any building and walk around it in 3D. It stays on your device.</p><a class="btn primary" href="#/map">Build a map</a></div>
+      <canvas role="img" aria-label="A floor plan that rises into a 3D building. Drag to turn it."></canvas></div></section>
+
+    <section class="prog wrap">
+      <div class="head"><div><h2>${doneCount} of ${ALL.length} lessons done.</h2><p class="say">${gates} of ${BUILT.length} gate tests passed.</p></div><a class="btn primary go2" href="#/lesson/${nu.id}">${started ? 'Resume' : 'Start'}<small>${numOf(nu)} ${esc(nu.title)}</small></a></div>
+      <div class="cols">${BUILT.map(p => `<button type="button" data-ph="${p.n}" aria-label="${esc(p.name)}: ${doneIn(p)} of ${p.full.length} lessons done, gate test ${passed(p.n) ? 'passed' : 'not passed'}"><i class="g${passed(p.n) ? ' on' : ''}"></i>${p.full.map((l, k) => `<i class="${p.full.length - k <= doneIn(p) ? 'f' : ''}"></i>`).join('')}<span>${p.n}</span></button>`).join('')}</div>
     </section>
 
-    <section class="block learn">
+    <section class="learn wrap">
       <div>
-        <h2>How every skill is learned</h2>
-        <p class="sub">Nothing goes live until it has passed every step below, first by day, then at night.</p>
-        <ol class="ladder">${DATA.ladder.map((s, i) => `<li style="--n:${i}"><span class="lnum">${i + 1}</span>${esc(s)}</li>`).join('')}</ol>
+        <h2>Six steps before live fire.</h2>
+        <p>Every skill passes each step by day, then again at night.</p>
+        <ol class="steps">${DATA.ladder.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
       </div>
-      <div>
-        <figure class="hero-fig"><div class="vt hv" role="group" aria-label="View" hidden><button class="vtb" data-v="2d" aria-pressed="true">Plan</button><button class="vtb" data-v="3d" aria-pressed="false">3D</button></div>${svg('hero')}<div class="view3d" hidden></div><figcaption>Slicing the pie: the operator clears the room in thin slices before entering. The threat in the hidden area appears only when the blue wedge reaches him.</figcaption></figure>
-        ${legend()}
-      </div>
+      <figure class="hero-fig">${svg('hero')}<figcaption>Slicing the pie: clear the room in thin slices before you enter. The threat in the hidden area appears only when the blue wedge reaches him.</figcaption></figure>
     </section>
 
-    <div class="duo">
-      ${DATA.web ? `<section class="card offl">
+    <section class="two">
+      <a href="#/kit"><i style="background-image:url(${pic(9)})"></i><h2>Pack for the mission.</h2><p>Pick the operation and your role. Get a full checklist, down to the smallest item.</p></a>
+      <a href="#/ref"><i style="background-image:url(${pic('E')})"></i><h2>Look it up.</h2><p>Kit lists, equipment, case studies and intelligence grading.</p></a>
+    </section>
+
+    <footer class="foot wrap">
+      ${DATA.web ? `<section class="offl">
         <h2>Use it offline</h2>
-        <p class="sub">Save the narration you use, and the films if you want them, once while you have a connection. What you save then works with no signal. On an iPhone, add it to the Home Screen first (Share, then Add to Home Screen) so the saved files are kept. On Android, use the browser menu, then Install app.</p>
+        <p>Save the narration you use, and the films if you want them, once while you have a connection. What you save then works with no signal. On an iPhone, add it to the Home Screen first (Share, then Add to Home Screen) so the saved files are kept. On Android, use the browser menu, then Install app.</p>
         <div class="row">${HAS_EN ? '<button class="btn" data-save="e">Save English</button>' : ''}${HAS_HI ? '<button class="btn" data-save="h">Save Hindi</button>' : ''}${HAS_EN && HAS_HI ? '<button class="btn" data-save="eh">Save both</button>' : ''}${DATA.filmMB ? `<button class="btn" data-save="f">Save films (${DATA.filmMB} MB)</button>` : ''}</div>
         <div class="kbar"><div class="kprog"><div id="offbar" style="width:0%"></div></div><span id="offtxt">Checking…</span></div>
       </section>` : ''}
-      <section class="card kitcall">
-        ${emblem('overwatch', 'cd-em')}
-        <h2>Build a map</h2>
-        <p class="sub">Upload a blueprint or a hand sketch of any building and walk around it in 3D. The drawing stays on your device.</p>
-        <a class="btn primary" href="#/map">Build a map</a>
+      <section class="about">
+        <h2>About this package</h2>
+        <p>Built from open-source doctrine, published after-action studies and the case studies in the reference section. It teaches general principles used by special operations units worldwide. Where your unit's procedures differ, your unit's procedures win.</p>
+        <p>Every live-fire serial runs under qualified range staff. Breaching with explosives is covered at awareness level only and is taught hands-on by qualified breachers.</p>
+        <p>Progress is saved on this device only. Nothing leaves it.</p>
+        <div class="row"><button class="btn" id="intro">Play the introduction</button><button class="btn" id="reset">Clear my progress</button></div>
       </section>
-      <section class="card kitcall">
-        ${emblem('nvg', 'cd-em')}
-        <h2>Mission checklist builder</h2>
-        <p class="sub">Choose the operation, your way in, your role and your skills. Get a complete checklist to pack and check against, down to the smallest item.</p>
-        <a class="btn primary" href="#/kit">Build my checklist</a>
-      </section>
-    </div>
-
-    <section class="block">
-      <h2>Reference annexes</h2>
-      <ul class="annex">
-        ${DATA.annexes.map(a => { const ok = (DATA.refs && DATA.refs[a.id]) || (a.id === 'E' && DATA.cases) || (a.id === 'G' && DATA.kit) || (a.id === 'H' && DATA.grade); const href = a.id === 'G' ? '#/kit' : a.id === 'H' ? '#/grade' : `#/annex/${a.id}`; const body = `<span class="aid">${a.id}</span><span><b>${esc(a.name)}</b><span>${esc(a.note)}</span>${ok ? '' : '<span class="tag soon">Coming in a later stage</span>'}</span>`; return `<li>${ok ? `<a href="${href}">${body}</a>` : `<div>${body}</div>`}</li>`; }).join('')}
-      </ul>
-    </section>
-
-    <section class="block about">
-      ${emblem('memento', 'ab-em')}
-      <h2>About this package</h2>
-      <p>Built from open-source doctrine, published after-action studies and the case studies listed above. It teaches general principles used by special operations units worldwide. Where your unit's procedures differ, your unit's procedures win.</p>
-      <p>Every live-fire serial runs under qualified range staff. Breaching with explosives is covered at awareness level only and is taught hands-on by qualified breachers.</p>
-      <p>Progress is saved on this device only. Nothing leaves it.</p>
-      <p class="fine">Skeleton and heart artwork by gosongpasir.</p>
-      <button class="btn small" id="reset">Clear my progress</button>
-    </section>`;
-    courseIndex($('.ix', app)); torch($('.hh', app));
-    app.querySelectorAll('[data-jump]').forEach(b => b.onclick = () => $(b.dataset.jump, app).scrollIntoView({ behavior: reduce ? 'auto' : 'smooth' }));
+    </footer>`;
+    const go = mainMenu($('.mm', app)), said = $('.prog .say', app), rest = said.textContent;
+    app.querySelectorAll('.cols button').forEach(b => {
+      const p = BUILT.find(x => String(x.n) === b.dataset.ph); b.onclick = () => go(p.n);
+      b.onmouseenter = b.onfocus = () => { said.textContent = `${p.name.split(':')[0]}: ${doneIn(p)} of ${p.full.length} lessons, gate test ${passed(p.n) ? 'passed' : 'not passed'}.`; }; b.onmouseleave = b.onblur = () => { said.textContent = rest; };
+    });
     mountDiagram($('.hero-fig svg', app), 'hero', 3);
-    (function heroView() {
-      const fig = $('.hero-fig', app), vt = $('.hv', app), v3 = $('.view3d', fig), sv = fig.querySelector('svg');
-      const cap = fig.querySelector('figcaption'), cap2d = cap.textContent;
-      const entry = (DATA.phases.find(p => p.n === 2) || {}).full;
-      const sc = entry && entry[1] && entry[1].scenes[1];
-      if (!(window.CQB3D && window.CQB3D.supported() && sc)) return;
-      vt.hidden = false;
-      vt.querySelectorAll('.vtb').forEach(b => b.onclick = () => {
-        const m = b.dataset.v; vt.querySelectorAll('.vtb').forEach(x => x.setAttribute('aria-pressed', x === b));
-        stop3D();
-        if (m === '3d') { sv.style.display = 'none'; v3.hidden = false; v3.innerHTML = ''; window.CQB3D.mount(v3, sc); cap.textContent = 'Four-man entry in 3D. Drag to look around the room.'; }
-        else { sv.style.display = ''; v3.hidden = true; v3.innerHTML = ''; cap.textContent = cap2d; }
-      });
-    })();
+    if (window.Scroll) window.Scroll.home(app, { scene: sc, film: sc && sc.film, reduce, view3d: !!(sc && window.CQB3D && window.CQB3D.supported()) });
     if (DATA.web) offlinePanel();
     $('#intro').onclick = (e) => {
       const btn = e.currentTarget;
@@ -646,10 +567,11 @@
     $('#reset').onclick = (e) => { const b = e.currentTarget; if (b.dataset.arm) { prog = { done: {}, tests: {}, last: null }; save(); route(); } else { b.dataset.arm = '1'; const old = b.textContent; b.textContent = 'Tap again to clear progress'; setTimeout(() => { if (document.body.contains(b)) { delete b.dataset.arm; b.textContent = old; } }, 3000); } };
     if (homeY) window.scrollTo(0, homeY);
   }
-  // "/" jumps to the search box.
+  // "/" opens search from any page with the bar; the arrow keys work the main menu.
   document.addEventListener('keydown', e => {
-    if (e.key !== '/' || app.dataset.view !== 'home' || e.metaKey || e.ctrlKey || e.altKey || (e.target.closest && e.target.closest('input,select,textarea'))) return;
-    const q = $('#q', app); if (!q) return; e.preventDefault(); $('.ix', app).scrollIntoView(); q.focus({ preventScroll: true });
+    if (findBox || document.body.classList.contains('menu') || !document.getElementById('cover').hidden || (e.target.closest && e.target.closest('input,select,textarea,.mp'))) return;
+    if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !document.body.classList.contains('focus')) { e.preventDefault(); openFind(); return; }
+    const mm = app.dataset.view === 'home' && $('.mm', app); if (mm && mm.keys) mm.keys(e);
   });
 
   function vidList(V, title) {
@@ -657,19 +579,24 @@
     return `<details class="vids"><summary>${esc(title)} <span class="vn">${V.length}</span></summary><p class="vnote">These open on YouTube and need an internet connection. They are other trainers' material: where they differ from this course or your unit's SOPs, your SOPs take priority.</p><ul>${V.map(v => `<li><a href="${esc(v.url)}" target="_blank" rel="noopener">${esc(v.title)}</a><span class="vch">${esc(v.channel)}</span>${v.note ? `<span class="vwhy">${esc(v.note)}</span>` : ''}</li>`).join('')}</ul></details>`;
   }
 
+  // ---- reference: every annex in one list ----
+  function refView() {
+    const href = a => a.id === 'G' ? '#/kit' : a.id === 'H' ? '#/grade' : `#/annex/${a.id}`;
+    app.innerHTML = `<div class="kit refs"><h1>Reference</h1><p class="sub">Look things up between lessons: kit, equipment, people and past operations.</p>
+      <ul class="ls big">${DATA.annexes.map(a => `<li><a class="lr" href="${href(a)}"><span class="no">${a.id}</span><span class="tt">${esc(a.name)}<small>${esc(a.note)}</small></span></a></li>`).join('')}</ul></div>`;
+  }
+
   // ---- annexes ----
   function annexView(id) {
     if (id === 'E') {
       const C = DATA.cases || [];
-      app.innerHTML = `<div class="annexv"><div class="ptop"><a class="back" href="#/">Course</a><h1 class="ptitle">Annex E: Case studies</h1></div>
-        ${emblem('memento', 'pg-em')}
+      app.innerHTML = `<div class="annexv"><div class="ptop"><a class="back" href="#/ref">Reference</a><h1 class="ptitle">Case studies</h1></div>
         <p class="sub">Six operations from the 21st century, each told as a short narrated briefing: the situation, what happened and the lessons for your training.</p>
-        <ol class="lessons">${C.map(l => `<li class="${prog.done[l.id] ? 'done' : ''}"><a href="#/lesson/${l.id}"><span class="lid">${l.id}</span><span class="lt">${esc(l.title)}</span><span class="st">${prog.done[l.id] ? 'Done' : l.when}</span></a></li>`).join('')}</ol></div>`;
+        <ol class="ls">${C.map(l => lessonRow(l)).join('')}</ol></div>`;
       return;
     }
     const R = DATA.refs && DATA.refs[id]; if (!R) { location.hash = '#/'; return; }
-    app.innerHTML = `<div class="annexv"><div class="ptop"><a class="back" href="#/">Course</a><h1 class="ptitle">Annex ${id}: ${esc(R.title)}</h1><button class="btn small" onclick="window.print()">Print</button></div>
-      ${emblem(ANNEX_EMBLEM[id], 'pg-em')}
+    app.innerHTML = `<div class="annexv"><div class="ptop"><a class="back" href="#/ref">Reference</a><h1 class="ptitle">Annex ${id}: ${esc(R.title)}</h1><button class="btn small" onclick="window.print()">Print</button></div>
       <p class="sub">${esc(R.intro)}</p>
       ${R.groups.map(g => `<section class="refg"><h2>${esc(g.h)}</h2>${g.note ? `<p class="sub">${esc(g.note)}</p>` : ''}<table class="reft"><tbody>${g.items.map(it => `<tr><th scope="row">${esc(it[0])}</th><td>${esc(it[1])}</td>${it[2] !== undefined ? `<td class="q">Priority ${esc(it[2])}</td>` : ''}</tr>`).join('')}</tbody></table></section>`).join('')}
     </div>`;
@@ -961,7 +888,6 @@
       prog.done[lesson.id] = true; save();
       const next = L[li + 1];
       const ov = openDialog(`<div class="dialog end" role="dialog" aria-modal="true" aria-labelledby="de">
-        ${emblem(EMBLEM[lesson.phase], 'dg-em')}
         <p class="dk">${lesson.phase === 'E' ? 'Case study' : 'Lesson'} ${lesson.num || lesson.id} complete</p>
         <h3 id="de">${esc(lesson.title)}</h3>
         <p class="aim">${esc(lesson.aim)}</p>
@@ -1025,9 +951,8 @@
     function q() {
       const x = Q[qi];
       app.innerHTML = `<div class="testv">
-        <div class="ptop"><a class="back" href="#/">Course</a><h1 class="ptitle">Phase ${n} gate test</h1><div class="tcount">${qi + 1} / ${Q.length}</div></div>
+        <div class="ptop"><a class="back" href="#/">Course</a><h1 class="ptitle">Phase ${n} gate test</h1><div class="tcount">${qi + 1} of ${Q.length}</div></div>
         <div class="pbar t"><span style="width:${100 * qi / Q.length}%"></span></div>
-        ${emblem(EMBLEM[n], 'tv-em')}
         <h2>${esc(x.q)}</h2>
         <div class="opts">${shuffle(x.o.length).map(k => `<button class="opt" data-k="${k}">${esc(x.o[k])}</button>`).join('')}</div>
         <p class="sub">Pass mark ${PASS} of ${Q.length}. Answers are shown at the end.</p>
@@ -1043,8 +968,8 @@
       prog.tests = prog.tests || {}; prog.tests[n] = { best: Math.max(score, (prog.tests[n] && prog.tests[n].best) || 0), last: score }; save();
       app.innerHTML = `<div class="testv">
         <div class="ptop"><a class="back" href="#/">Course</a><h1 class="ptitle">Phase ${n} gate test</h1></div>
-        <div class="result ${pass ? 'pass' : 'fail'}">${pass ? `<div class="coin3" aria-hidden="true">${coin3(BUILT.find(p => String(p.n) === String(n)))}</div>` : emblem('memento', 'res-em')}<div class="big">${score}<span>/${Q.length}</span></div>
-        <p>${pass ? `Gate passed. The phase ${n} coin is in your rack. Complete the practical checks for phase ${n} before moving on.` : `Gate not passed. You need ${PASS}. Review the lessons below, then try again.`}</p></div>
+        <div class="result ${pass ? 'pass' : 'fail'}">${pass ? `<div class="coin3" aria-hidden="true">${coin3(BUILT.find(p => String(p.n) === String(n)))}</div>` : ''}<div class="big">${score}<span>/${Q.length}</span></div>
+        <p>${pass ? `Gate passed. Complete the practical checks for phase ${n} before moving on.` : `Gate not passed. You need ${PASS}. Review the lessons below, then try again.`}</p></div>
         ${wrong.length ? `<h3>Review</h3><ul class="review">${wrong.map(i => `<li><p>${esc(Q[i].q)}</p><p class="right">${esc(Q[i].o[Q[i].a])}</p></li>`).join('')}</ul>` : ''}
         <div class="row"><button class="btn primary" id="again">Take the test again</button><a class="btn" href="#/">Back to the course</a></div>
       </div>`;

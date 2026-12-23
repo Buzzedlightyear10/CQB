@@ -17,9 +17,11 @@ Everything needed to rebuild the course at https://buzzedlightyear10.github.io/C
 | `hi1.py` … `hi13.py` | Hindi narration text, keyed `"<lesson>_<scene>"` |
 | `tts_text.py` | Welcome narration |
 | `app.js`, `template.html` | The app: pages, player, narration sync, Film view, offline saving |
-| `theme.css` | The look: colours, type, 3D keys and switches, challenge coins, the torch on the home page. Loaded after the base styles in `template.html` |
+| `theme.css` | The look: black, white and one full-screen picture at a time. White fill means chosen, green means passed or done. One layout for computers, one for a phone held upright and one for a phone held sideways. Loaded after the base styles in `template.html` |
+| `scroll.js` | The home page's scroll scenes (the live 3D night drill and the floor plan that rises), and keeping your place when the phone is turned |
+| `pic/` | The pictures: `<phase>.webp` fills the screen, `t<phase>.webp` is its tile on the phase strip, `e` is the case studies, `cover` the opening screen. Copied to `p/` in the site |
 | `diagrams.js` | 2D animated diagrams (plans, flows, cards, matrices, timing charts) |
-| `three3d.js`, `vendor/` | Live 3D view (three.js) |
+| `three3d.js`, `vendor/` | Live 3D view (three.js). The night view is white phosphor (`WP`). `opts.stage` turns it into the full-screen scroll scene |
 | `mapread.js` | Build a map: reads a drawing. Paper and lighting, walls, doors, windows, stairs, furniture, measurements and scale; splits a sheet into its drawings; spots side views. Plain JavaScript with no browser parts, so it is tested in Node |
 | `mapgeo.js` | Build a map: turns floors into something to walk in. Stacking, collision, stairs, doors |
 | `mapscene.js` | Build a map: what a photo of the surroundings shows (road, alley, buildings, open ground) and its colours |
@@ -28,9 +30,9 @@ Everything needed to rebuild the course at https://buzzedlightyear10.github.io/C
 | `m3.py` | Multi-storey 3D scenes |
 | `doctrine.py`, `fixes.py`, `wallcheck*.py` | Automatic entry choreography (pie, corners, L) and path fixes |
 | `beats.py`, `callouts.py`, `timing.py` | Keep each animation in step with its narration |
-| `font-*.woff2`, `font-LICENSE.txt` | Home page fonts (Bebas Neue and Barlow, SIL Open Font License) |
-| `art-*.webp` | Emblem artwork (white on transparent; `flag` has its own colour). The app picks them by name |
-| `sw_template.js`, `icon-*.png`, `cover.jpg`, `hero.jpg` | Offline app (service worker), icons, the opening screen photo and the home page photo |
+| `font-archivo.woff2`, `font-LICENSE.txt` | The app's typeface (Archivo, SIL Open Font License). Plans keep IBM Plex Sans and Saira Condensed. Bebas Neue and Barlow are from the earlier look and are not built in |
+| `art-*.webp`, `cover.jpg` | Emblem artwork and opening photo from the earlier look, not built in |
+| `sw_template.js`, `icon-*.png`, `hero.jpg` | Offline app (service worker), icons, and the original of picture 10 |
 | `audio_d/`, `audio_hi/` | Original narration, English (`bm_daniel`) and Hindi (`hm_psi`) |
 | `ttsd.py`, `ttsh.py`, `gen_new.py` | Narration generators (Kokoro TTS). `gen_new.py` makes only the clips that are missing |
 | `blender/cqb_build.py`, `scenes3d.json` | Blender builder for the films |
@@ -74,7 +76,7 @@ Then copy the output into the repository root and push:
 
 ```bash
 cp /tmp/site/index.html /tmp/site/sw.js ..
-cp -r /tmp/site/a /tmp/site/f /tmp/site/mk ..
+cp -r /tmp/site/a /tmp/site/f /tmp/site/mk /tmp/site/p ..
 ```
 
 The build prints a summary. Check that it says `missing en 0` and `missing hi audio 0`. GitHub Pages republishes within a minute or two, and installed copies of the app update the next time they open with a connection.

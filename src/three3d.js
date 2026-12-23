@@ -798,11 +798,16 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
 
   // ---------- view ----------
   let cur = null;
+  // White phosphor tubes: grey with the faint blue of the real thing.
+  const WP = 'grayscale(1) sepia(1) hue-rotate(167deg) saturate(1.35) brightness(1.2) contrast(1.12)';
   function supported() {
     try { const c = document.createElement('canvas'); return !!(window.WebGLRenderingContext && (c.getContext('webgl2') || c.getContext('webgl'))); } catch (e) { return false; }
   }
   function mount(host, scene, opts = {}) {
     unmount();
+    // opts.stage: a full-bleed scene driven from outside (the home page scrolls it). No buttons, no dragging.
+    // { light, live(): draw at all?, at(dt): time, view(t, home, centre of the team, aspect): camera }
+    const SG = opts.stage || null;
     const M = mats();
     const isM3 = !!scene.m3;
     // a card scene shown in 3D captions each step with its card
@@ -861,7 +866,7 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
       const beam = new T.Mesh(beamGeo, new T.MeshBasicMaterial({ color: 0xFFF1D6, transparent: true, opacity: 0.032, blending: T.AdditiveBlending, depthWrite: false, side: T.DoubleSide }));
       beam.position.set(0, 0, 0); beam.rotation.z = -0.07; muzzle.add(beam); A.beam = beam;
       const core = new T.Mesh(new T.BoxGeometry(1, 0.007, 0.007).translate(0.5, 0, 0), new T.MeshBasicMaterial({ color: 0xFFFFFF, transparent: true, opacity: 0.95, blending: T.AdditiveBlending, depthWrite: false }));
-      const halo = new T.Mesh(new T.BoxGeometry(1, 0.04, 0.04).translate(0.5, 0, 0), new T.MeshBasicMaterial({ color: 0xD8FFE8, transparent: true, opacity: 0.16, blending: T.AdditiveBlending, depthWrite: false }));
+      const halo = new T.Mesh(new T.BoxGeometry(1, 0.04, 0.04).translate(0.5, 0, 0), new T.MeshBasicMaterial({ color: 0xD6EAFF, transparent: true, opacity: 0.16, blending: T.AdditiveBlending, depthWrite: false }));
       muzzle.add(core); muzzle.add(halo); A.laser = [core, halo];
       const dot = new T.Sprite(new T.SpriteMaterial({ map: glowTex, color: 0xFFFFFF, blending: T.AdditiveBlending, depthWrite: false, transparent: true })); dot.scale.set(0.28, 0.28, 1); root.add(dot); A.dot = dot;
     }
@@ -906,21 +911,21 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     }
     const markSprites = []; root.traverse(o => { if (o.userData && o.userData.t0 !== undefined) markSprites.push(o); });
     // caption overlay
-    const cap = document.createElement('div'); cap.className = 'cap3d'; stage.after(cap); // a strip under the picture, never over it
-    const hint = document.createElement('div'); hint.className = 'hint3d'; hint.textContent = 'Drag to rotate. Pinch or scroll to zoom. Double-tap to reset.'; stage.appendChild(hint);
+    const cap = document.createElement('div'); cap.className = 'cap3d'; if (!SG) stage.after(cap); // a strip under the picture, never over it
+    const hint = document.createElement('div'); hint.className = 'hint3d'; hint.textContent = 'Drag to rotate. Pinch or scroll to zoom. Double-tap to reset.'; if (!SG) stage.appendChild(hint);
     setTimeout(() => hint.classList.add('fade'), 3500);
     // ----- modes -----
     let pref = {}; try { pref = JSON.parse(localStorage.getItem('cqb-3d') || '{}'); } catch (e) { }
-    const state = { light: night ? (pref.light === 'nvg' ? 'nvg' : 'torch') : (pref.light || 'day'), cam: 'orbit', who: Math.max(0, ops.findIndex(A => String(A.a.n) === '1')), yaw: 0, pitch: 0 };
+    const state = { light: SG ? SG.light : night ? (pref.light === 'nvg' ? 'nvg' : 'torch') : (pref.light || 'day'), cam: 'orbit', who: Math.max(0, ops.findIndex(A => String(A.a.n) === '1')), yaw: 0, pitch: 0 };
     if (!ops.length && state.light !== 'day' && !night) state.light = 'day';
     const nvgOverlay = document.createElement('div'); nvgOverlay.className = 'nvg3d'; nvgOverlay.hidden = true; stage.appendChild(nvgOverlay);
     const ui = document.createElement('div'); ui.className = 'ctl3d';
     ui.innerHTML = `<div class="seg" data-g="light"><button data-v="day">Day</button><button data-v="torch">Torch</button><button data-v="nvg">NVG</button></div>` +
       (ops.length ? `<div class="seg" data-g="cam"><button data-v="orbit">Overview</button><button data-v="shoulder">Shoulder</button><button data-v="eye">Eye</button></div>` : '');
-    host.appendChild(ui);
+    if (!SG) host.appendChild(ui);
     function applyLight() {
       const L = state.light, dark = L !== 'day';
-      sc.environmentIntensity = L === 'day' ? 0.95 : L === 'torch' ? 0.07 : 0.1; hemi.intensity = L === 'day' ? 0.35 : L === 'torch' ? 0.2 : 0.42; hemi.color.set(L === 'nvg' ? 0xFFFFFF : 0xDDE8F2);
+      sc.environmentIntensity = L === 'day' ? 0.95 : L === 'torch' ? 0.07 : 0.16; hemi.intensity = L === 'day' ? 0.35 : L === 'torch' ? 0.2 : 0.66; hemi.color.set(L === 'nvg' ? 0xFFFFFF : 0xDDE8F2);
       sun.intensity = L === 'day' ? 2.6 : L === 'torch' ? 0.06 : 0.0; fill.intensity = L === 'day' ? 0.25 : 0.02;
       sc.background = dark ? new T.Color(0x05080A) : sky(); sc.backgroundBlurriness = 0.04; sc.fog.color.set(dark ? 0x05080A : 0xC4CDCF);
       grid.visible = dark; grid.material.opacity = 0.12;
@@ -929,9 +934,9 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
         A.laser.forEach(m => m.visible = L === 'nvg'); A.dot.visible = L === 'nvg';
       }
       for (const A of actors) if (A.cone) { A.cone.material.opacity = L === 'nvg' ? 0.05 : L === 'torch' ? 0.1 : 0.3; A.cone.material.blending = L === 'torch' ? T.AdditiveBlending : T.NormalBlending; }
-      renderer.domElement.style.filter = L === 'nvg' ? 'grayscale(1) sepia(1) hue-rotate(52deg) saturate(3.2) brightness(1.18) contrast(1.15)' : '';
+      renderer.domElement.style.filter = L === 'nvg' ? WP : '';
       nvgOverlay.hidden = L !== 'nvg';
-      renderer.toneMappingExposure = L === 'nvg' ? 1.1 : L === 'torch' ? 1.0 : 0.95;
+      renderer.toneMappingExposure = L === 'nvg' ? 1.45 : L === 'torch' ? 1.0 : 0.95;
       ui.querySelectorAll('[data-g="light"] button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === L));
     }
     const viewers = ops.concat(actors.filter(A => A.kind === 'h' && !A.a.drone && !A.a.dog));
@@ -957,7 +962,7 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     }
     const home = Object.assign({}, view), cams = S.cams; let free = false;
     function place() {
-      const rr = view.r * Math.max(1, 1.5 / cam.aspect);
+      const rr = SG ? view.r : view.r * Math.max(1, 1.5 / cam.aspect);
       cam.position.set(view.tx + rr * Math.cos(view.el) * Math.sin(view.az), view.ty + rr * Math.sin(view.el), view.tz + rr * Math.cos(view.el) * Math.cos(view.az));
       cam.lookAt(view.tx, view.ty, view.tz);
     }
@@ -975,7 +980,7 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
       for (const [s, x, y, w, h] of L) { const sx = clamp(x, w + 3, wpx - w - 3) - x, base = Math.abs(y - hpx / 2) < hpx * 0.75 ? clamp(y, h + 3, hpx - h - 44) : y; let sy = base; for (let q = 0; q < 34; q++) { const c = base + (q % 2 ? -1 : 1) * Math.ceil(q / 2) * h * 0.5; if (q && (c < h + 3 || c > hpx - h - 44)) continue; if (!put.some(p => Math.abs(p[0] - x - sx) < p[2] + w && Math.abs(p[1] - c) < p[3] + h)) { sy = c; break; } } s.center.set(0.5 - sx / (w * 2 - 4), 0.5 + (sy - y) / (h * 2 - 2)); put.push([x + sx, sy, w, h]); }
     }
     // controls
-    const el = renderer.domElement; el.style.touchAction = 'none';
+    const el = renderer.domElement; el.style.touchAction = SG ? 'auto' : 'none'; if (SG) el.style.pointerEvents = 'none';
     const ptrs = new Map(); let lastD = 0, lastTap = 0;
     el.addEventListener('pointerdown', e => { el.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]); const n = performance.now(); if (ptrs.size > 1) { lastTap = 0; return; } if (n - lastTap < 300) { Object.assign(view, home); free = false; state.yaw = 0; state.pitch = 0; } lastTap = n; });
     el.addEventListener('pointermove', e => {
@@ -991,7 +996,7 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     el.addEventListener('wheel', e => { e.preventDefault(); free = true; view.r = clamp(view.r * (1 + Math.sign(e.deltaY) * 0.1), 4, 90); }, { passive: false });
     // resize
     const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    function size2() { const w = host.clientWidth || 480, mx = host.closest && host.closest('.fig.max'), h = mx ? Math.max(160, stage.clientHeight || Math.round(w * 0.625)) : Math.min(Math.round(w * 0.625), innerWidth >= 900 && host.closest && host.closest('.player') ? Math.max(260, innerHeight - 484) : 1e4); /* on a laptop the whole display stays above the control deck */ renderer.setSize(w, h, false); el.style.width = w + 'px'; el.style.height = h + 'px'; cam.aspect = w / h; cam.updateProjectionMatrix(); }
+    function size2() { const w = host.clientWidth || 480; if (SG) { const q = host.clientHeight || 300; renderer.setSize(w, q, false); el.style.width = w + 'px'; el.style.height = q + 'px'; cam.aspect = w / q; cam.updateProjectionMatrix(); return; } const mx = host.closest && host.closest('.fig.max'), h = mx ? Math.max(160, stage.clientHeight || Math.round(w * 0.625)) : Math.min(Math.round(w * 0.625), innerWidth >= 900 && host.closest && host.closest('.player') ? Math.max(260, innerHeight - 484) : 1e4); /* on a laptop the whole display stays above the control deck */ renderer.setSize(w, h, false); el.style.width = w + 'px'; el.style.height = h + 'px'; cam.aspect = w / h; cam.updateProjectionMatrix(); }
     size2(); const ro = new ResizeObserver(size2); ro.observe(host); ro.observe(stage); window.addEventListener('resize', size2);
     let rich = true, pace = 16, seen = 0, post = null; try { rich = sessionStorage.getItem('cqb-lite') !== '1'; } catch (e) { } if (rich) { try { post = finisher(renderer); } catch (e) { console.warn(e); } }
     const t0 = performance.now(); let raf = 0, lastF = 0;
@@ -999,11 +1004,13 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     const shRay = new T.Raycaster(); let shFaded = false;
     function frame(now) {
       raf = requestAnimationFrame(frame);
-      if (now - lastF < 14) return; const gap = now - lastF, dts = clamp(gap / 1000, 0.008, 0.1); lastF = now;
-      if (gap < 400 && opts.at === undefined && ++seen > 20) { pace += (gap - pace) * 0.05; if (seen > 70 && pace > 38) { seen = 0; pace = 16; if (rich) { rich = false; try { sessionStorage.setItem('cqb-lite', '1'); } catch (e) { } } else if (renderer.getPixelRatio() > 1) { renderer.setPixelRatio(1); size2(); } } }
-      const CLK = window.CQBClock; if (CLK) CLK.tick(now);
+      if (SG && !SG.live()) { lastF = now; return; }
+      if (now - lastF < (SG ? 6 : 14)) return; const gap = now - lastF, dts = clamp(gap / 1000, 0.008, 0.1); lastF = now;
+      // Slow device: drop the finishing pass first, then resolution. The full-screen scene never goes low enough to look soft.
+      if (gap < 400 && opts.at === undefined && ++seen > 20) { pace += (gap - pace) * 0.05; if (seen > (SG ? 30 : 70) && pace > (SG ? 26 : 38)) { seen = 0; pace = 16; if (rich) { rich = false; try { sessionStorage.setItem('cqb-lite', '1'); } catch (e) { } } else if (renderer.getPixelRatio() > (SG ? 1.3 : 1)) { renderer.setPixelRatio(SG ? Math.max(1.25, renderer.getPixelRatio() - 0.35) : 1); size2(); } } }
+      const CLK = SG ? null : window.CQBClock; if (CLK) CLK.tick(now);
       const tt = reduce ? (scene.still || 4) : (CLK ? CLK.t : (now - t0) / 1000);
-      const t = opts.at !== undefined ? opts.at : S.once ? Math.min(tt, L) : tt % L; stepDyn(dyn, t);
+      const t = SG ? SG.at(dts) : opts.at !== undefined ? opts.at : S.once ? Math.min(tt, L) : tt % L; stepDyn(dyn, t);
       for (const A of actors) {
         const a = A.a, [x, y, ang, lv] = kf(a.p, t);
         let px, pz, py = 0;
@@ -1052,14 +1059,16 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
       for (const o of markSprites) o.visible = t >= o.userData.t0;
       const CP = S.caps || steps; if (CP) { const c = CP.find(c => t >= c[0] && t < c[1]); const txt = c ? c[2] : ''; if (cap.textContent !== txt) { cap.textContent = txt; cap.hidden = !txt; } }
       if (state.light === 'nvg') for (const A of ops) {
-        if (!A.g.visible) { A.dot.visible = false; continue; }
+        // On the home page a laser comes on only once its owner is through the door, so none of them ever crosses a friend in the stack.
+        const lit = A.g.visible && (!SG || t > 4.2 && (S.rooms || []).some(r => { const q = kf(A.a.p, t); return q[0] > r[0] + 6 && q[0] < r[0] + r[2] - 6 && q[1] > r[1] + 6 && q[1] < r[1] + r[3] - 6; }));
+        if (SG) A.laser.forEach(m => m.visible = lit); if (!lit) { A.dot.visible = false; continue; }
         const o = new T.Vector3(), d = new T.Vector3(1, 0, 0); A.muzzle.getWorldPosition(o); d.transformDirection(A.muzzle.matrixWorld);
         ray.set(o, d); ray.far = 25; const hit = ray.intersectObjects(wallList, false)[0];
         const len = hit ? hit.distance : (o.y > 0.05 && d.y < -0.01 ? Math.min(25, o.y / -d.y) : 25);
         A.laser.forEach(m => m.scale.x = len); A.dot.visible = true; A.dot.position.copy(o).addScaledVector(d, len - 0.02);
       }
       if (state.light === 'torch') for (const A of ops) if (A.g.visible) { const o = new T.Vector3(), d = new T.Vector3(1, -0.07, 0).normalize(); A.muzzle.getWorldPosition(o); d.transformDirection(A.muzzle.matrixWorld); ray.set(o, d); ray.far = 5; const hit = ray.intersectObjects(wallList, false)[0]; A.beam.scale.setScalar(Math.max(0.05, (hit ? hit.distance : 5) / 5)); }
-      if (state.cam === 'orbit') { follow(t); place(); cutaway(); for (const sp of sceneLabels) sp.visible = !sp.userData.t || (t >= sp.userData.t[0] && t < sp.userData.t[1]); }
+      if (state.cam === 'orbit') { if (SG) { const c = new T.Vector3(); ops.forEach(A => c.add(A.g.position)); Object.assign(view, SG.view(t, home, c.divideScalar(ops.length || 1), cam.aspect)); } else follow(t); place(); cutaway(); for (const sp of sceneLabels) sp.visible = !sp.userData.t || (t >= sp.userData.t[0] && t < sp.userData.t[1]); }
       else {
         const A = (state.cam === 'eye' ? viewers : ops)[state.who % (state.cam === 'eye' ? viewers.length : ops.length)]; const p = A.g.position, yaw = -A.g.rotation.y + state.yaw;
         const fx = Math.cos(yaw), fz = Math.sin(yaw);
