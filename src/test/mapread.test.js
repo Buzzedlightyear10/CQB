@@ -85,3 +85,19 @@ function sills(kind, sill) {
 }
 test('a window with a sill outside the wall is not a pair of doors', () => { for (const d of [9, 10, 11, 12]) assert.equal(sills('window', d), 'www', `sill ${d} px out`); });
 test('small double doors are still doors', () => assert.equal(sills('door'), 'ddd'));
+
+// Hollow walls drawn as two faces: the outer ones about twice as thick as the inner ones, as on a printed plan.
+function hollow(walls) {
+  const K = 80, M = 100, face = 2, s = new Sheet(10 * K + M * 2, 7 * K + M * 2), bg = [250, 250, 248], ink = [20, 20, 20];
+  const frame = ([x1, y1, x2, y2]) => { const L = Math.hypot(x2 - x1, y2 - y1), u = [(x2 - x1) / L, (y2 - y1) / L]; return { L, u, at: d => [M + (x1 + u[0] * d) * K, M + (y1 + u[1] * d) * K] }; };
+  for (const pass of [0, 1]) for (const w of walls) {
+    const { L, u, at } = frame(w), out = w[4], t = out ? 19 : 9, ops = w[5] || []; let cur = 0;
+    for (const [a, b] of [...ops, [L, L]]) { const e0 = (pass ? face : 0) - (cur || !out ? 0 : t / 2), e1 = a < L ? (pass ? -face : 0) : (out ? t / 2 : 0) - (pass ? face : 0), p = at(cur), q = at(a); s.line(p[0] + u[0] * e0, p[1] + u[1] * e0, q[0] + u[0] * e1, q[1] + u[1] * e1, t - (pass ? face * 2 : 0), pass ? bg : ink); cur = b; }
+  }
+  for (const w of walls) for (const [a, b, side] of w[5] || []) { const { u, at } = frame(w), h = at(a), r = (b - a) * K, n = [-u[1] * side, u[0] * side], a0 = Math.atan2(u[1], u[0]); let d = Math.atan2(n[1], n[0]) - a0; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; s.line(h[0], h[1], h[0] + n[0] * r, h[1] + n[1] * r, 2, ink); s.arc(h[0], h[1], r, a0, a0 + d, 2, ink); }
+  return R.read(s).walls.flatMap(w => w.ops.map(o => { const k = (o.s + o.e) / 2 / len(w); return { k: o.k, x: (w.a[0] + (w.b[0] - w.a[0]) * k - M) / K, y: (w.a[1] + (w.b[1] - w.a[1]) * k - M) / K }; }));
+}
+const RIM = [[0, 0, 10, 0, 1], [10, 0, 10, 7, 1], [0, 7, 10, 7, 1, [[2, 3, -1]]], [0, 0, 0, 7, 1]];
+const opAt = (ops, x, y) => ops.filter(o => Math.hypot(o.x - x, o.y - y) < 0.4).map(o => o.k).join('');
+test('a solid stretch of a thinner hollow wall is not a window', () => { const ops = hollow([...RIM, [4, 0, 4, 7, 0, [[1.5, 2.4, 1], [3.6, 4.5, 1]]]]); assert.equal(ops.filter(o => Math.abs(o.x - 4) < 0.2 && o.k === 'w').length, 0, JSON.stringify(ops)); assert.equal(opAt(ops, 4, 1.95), 'd'); assert.equal(opAt(ops, 4, 4.05), 'd'); });
+test('a door close to a corner of a hollow wall is found', () => { const ops = hollow([...RIM, [4, 0, 4, 7, 0, [[1.2, 2.1, 1], [5.6, 6.5, 1]]], [4, 3.5, 10, 3.5, 0, [[0.6, 1.6, -1], [4, 4.9, -1]]]]); assert.equal(opAt(ops, 4, 6.05), 'd', JSON.stringify(ops)); });

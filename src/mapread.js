@@ -314,7 +314,7 @@
     const solidOn = (s, p, e) => { const u = dirOf(s); let n = 0; for (let d = Math.max(0, p); d <= e; d++) { const x = Math.round(s.a[0] + u[0] * d), y = Math.round(s.a[1] + u[1] * d); if (x >= 0 && y >= 0 && x < W && y < H && wallPix[y * W + x]) n++; } return n; }, slant = s => Math.min(angDiff(angOf(s), ax), angDiff(angOf(s), ax + 90)) > 3;
     // Openings are found twice on a printed plan: its clearest doors show how well it draws them, and anything far short of that
     // (stair treads, a worktop corner, a shower tray) was never a door.
-    const first = S.map(s => ({ a: s.a.slice(), b: s.b.slice() })); let good = 0, Q = []; const again = () => { if (line || good || Q.length < 4) return false; const q = Q.slice().sort((a, b) => b - a), m = q[q.length >> 2]; good = m - 0.14; return m > 0.93 && q[q.length - 1] < good; };
+    const first = S.map(s => ({ a: s.a.slice(), b: s.b.slice() })); let good = 0, clean = false, Q = []; const again = () => { if (line || good || Q.length < 4) return false; const q = Q.slice().sort((a, b) => b - a), m = q[q.length >> 2]; good = m - 0.14; clean = m > 0.93 && q[q.length - 1] >= good; return m > 0.93 && q[q.length - 1] < good; };
     let ops, leafs; const limG = size * 0.13, limE = size * 0.3;
     for (;;) {
     ops = new Map(S.map(s => [s, []])); leafs = [];
@@ -346,8 +346,11 @@
     for (const m of marks) { const c = [(m.x0 + m.x1) / 2, (m.y0 + m.y1) / 2], l = Math.max(m.x1 - m.x0, m.y1 - m.y0), a = m.x1 - m.x0 > m.y1 - m.y0 ? 0 : 90; for (const s of S) { if (angDiff(angOf(s), a) > 15 || Math.abs(off(c, s)) > size * 0.014) continue; const k = pos(c, s), L = segLen(s); if (k < l / 2 - 4 || k > L - l / 2 + 4) continue; const o = ops.get(s); const j = o.find(q => q.k === 'w' && q.s < k + l / 2 + size * 0.02 && q.e > k - l / 2 - size * 0.02); if (j) { j.s = Math.max(0, Math.min(j.s, k - l / 2)); j.e = Math.min(L, Math.max(j.e, k + l / 2)); break; } if (o.some(q => q.s < k + l / 2 && q.e > k - l / 2)) break; o.push({ s: Math.max(0, k - l / 2), e: Math.min(L, k + l / 2), k: 'w' }); o.sort((p, q) => p.s - q.s); break; } }
     // hollow walls: a window shows as extra lines between the two faces
     if (wm.style === 'double') for (const s of S) {
-      const L = segLen(s), u = dirOf(s), o = ops.get(s), R = Math.max(1, Math.floor(th * 0.22)); let run = -1, miss = 0;
-      for (let d = 0; d <= L + 1; d++) { const x = s.a[0] + u[0] * d, y = s.a[1] + u[1] * d; let on = false; if (d <= L) for (let k = -R; k <= R && !on; k++) { const X = Math.round(x - u[1] * k), Y = Math.round(y + u[0] * k); on = !!ink[Y * W + X]; }
+      const L = segLen(s), u = dirOf(s), o = ops.get(s), at = (d, k) => !!ink[Math.round(s.a[1] + u[1] * d + u[0] * k) * W + Math.round(s.a[0] + u[0] * d - u[1] * k)];
+      // "between" comes from this wall's own two faces: an inner wall is often much thinner than the outer ones th was measured on
+      const gaps = [], mids = [], reach = Math.ceil(th * 0.75); for (let d = 0; d <= L; d += 2) { const runs = []; for (let k = -reach, from = null; k <= reach + 1; k++) { const v = k <= reach && at(d, k); if (v && from === null) from = k; if (!v && from !== null) { runs.push([from, k - 1]); from = null; } } if (runs.length === 2) { gaps.push(runs[1][0] - runs[0][1] - 1); mids.push((runs[0][1] + runs[1][0]) / 2); } }
+      const median = a => a.slice().sort((p, q) => p - q)[a.length >> 1], full = Math.max(1, Math.floor(th * 0.22)), faced = gaps.length > 4, R = faced ? Math.max(0, Math.min(full, Math.floor(median(gaps) / 2) - 1)) : full, c = faced ? Math.round(median(mids)) : 0; let run = -1, miss = 0;
+      for (let d = 0; d <= L + 1; d++) { let on = false; if (d <= L) for (let k = c - R; k <= c + R && !on; k++) on = at(d, k);
         if (on) { if (run < 0) run = d; miss = 0; } else if (run >= 0 && ++miss > 3) { const e = d - miss; if (e - run > Math.max(th * 1.8, size * 0.025) && e - run < size * 0.3 && !o.some(q => q.s < e && q.e > run)) o.push({ s: run, e, k: 'w' }); run = -1; miss = 0; } } o.sort((p, q) => p.s - q.s); }
     // benches, sofas and worktops drawn with two close lines: inside the building, "glazed" for most of their length or joined to nothing at one end
     if (wm.style === 'double') { const X = S.flatMap(s => [s.a[0], s.b[0]]), Y = S.flatMap(s => [s.a[1], s.b[1]]), B = [Math.min(...X), Math.max(...X), Math.min(...Y), Math.max(...Y)], rim = p => Math.min(Math.abs(p[0] - B[0]), Math.abs(p[0] - B[1]), Math.abs(p[1] - B[2]), Math.abs(p[1] - B[3])) < th * 1.6, mid = s => [(s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2];
@@ -355,14 +358,17 @@
     // mostly gap and little wall: a stray mark stretched until it met something
     if (!line) S = S.filter(s => { const L = segLen(s), gap = ops.get(s).reduce((n, o) => n + (o.k === 'w' ? 0 : o.e - o.s), 0), n = solidOn(s, 0, L); return n > gap * (slant(s) ? 1.2 : 0.22) && !(slant(s) && L < th * 4 && (free(s, 'a', R0) || free(s, 'b', R0))); });
     // A door whose wall is only a stub, too short to be found: from every wall end and corner, look across to the next wall for a clear swing.
-    if (good) { const add = [], seen = [];
+    const stubDoors = () => { const add = [], seen = [];
       for (const s of S) for (const end of ['a', 'b']) { const loose = free(s, end, R0 * 1.3), u = dirOf(s), q = end === 'a' ? 1 : -1; if (segLen(s) < th * 3) continue; let best = null;
         for (const [vx, vy] of [[-u[1], u[0]], [u[1], -u[0]], [Math.cos(ax * D2R), Math.sin(ax * D2R)], [-Math.cos(ax * D2R), -Math.sin(ax * D2R)], [-Math.sin(ax * D2R), Math.cos(ax * D2R)], [Math.sin(ax * D2R), -Math.cos(ax * D2R)]]) for (const back of loose ? [0, th * 0.5, th, -th * 0.5] : [0]) {
           const a = [s[end][0] + u[0] * back * q, s[end][1] + u[1] * back * q], w = { a, b: [a[0] + vx * limG, a[1] + vy * limG] }; let to = 0; for (const t of S) { if (t === s) continue; const x = cross(w, t); if (!x) continue; const m = pos(x, t), k = pos(x, w); if (m < -th || m > segLen(t) + th || k < th * 3 || k > limG || (to && k > to)) continue; to = k; } if (!to || seen.some(k => hyp(k[0] - a[0], k[1] - a[1]) < th && k[2] * vx + k[3] * vy > 0.99)) continue;
-          w.b = [a[0] + vx * to, a[1] + vy * to]; for (const [p, e] of bares(w, th / 2, to - th / 2)) { if (e - p < th * 2.5 || solidOn(w, p + th * 0.6, e - th * 0.6) > (e - p) * 0.12) continue; const sw = probe.swing(w, p, e, pt, slack, line); if (sw && sw.q >= good - 0.02 && sw.arc > 0.86 && sw.leaf > 0.75 && !(best && best.sw.q >= sw.q)) best = { w, p, e, sw, s, end, loose, v: [vx, vy] }; } }
+          // a stub's own wall can come out short, so the gap looks wider than the door: also try it a wall's thickness in from either end
+          w.b = [a[0] + vx * to, a[1] + vy * to]; for (const [p0, e0] of bares(w, th / 2, to - th / 2)) for (const [p, e] of [[p0, e0], [p0, e0 - th], [p0 + th, e0]]) { if (e - p < th * 2.5 || solidOn(w, p + th * 0.6, e - th * 0.6) > (e - p) * 0.12) continue; const sw = probe.swing(w, p, e, pt, slack, line); if (sw && sw.q >= good - 0.02 && sw.arc > 0.86 && sw.leaf > 0.75 && !(best && best.sw.q >= sw.q)) best = { w, p, e, sw, s, end, loose, v: [vx, vy] }; } }
         if (!best || closed(best.w, best.p, best.e) || add.some(o => Math.abs(off(best.w.a, o.w)) < th * 2 && Math.abs(off(best.w.b, o.w)) < th * 2)) continue; add.push(best); seen.push([...best.w.a, ...best.v]); }
-      for (const o of add) { S.push(o.w); ops.set(o.w, [Object.assign({ s: o.p, e: o.e, k: 'd' }, o.sw.pair ? { pair: 1 } : { hinge: o.sw.hinge }, { side: o.sw.side })]); if (o.loose) o.s[o.end] = o.w.a.slice(); } }
-    if (!again()) break; S = first;
+      for (const o of add) { S.push(o.w); ops.set(o.w, [Object.assign({ s: o.p, e: o.e, k: 'd' }, o.sw.pair ? { pair: 1 } : { hinge: o.sw.hinge }, { side: o.sw.side })]); if (o.loose) o.s[o.end] = o.w.a.slice(); } };
+    if (good) stubDoors();
+    if (!again()) { if (clean) stubDoors(); break; } // a clean drawing needs no second pass, but its stubs still need looking at
+    S = first;
     }
     // a door needs somewhere to go: with a wall right in front of it on either side it is only a mark on the drawing
     const room = (s, d, n) => { const u = dirOf(s), a = [s.a[0] + u[0] * d, s.a[1] + u[1] * d], w = { a, b: [a[0] - u[1] * n * size, a[1] + u[0] * n * size] }; let m = size; for (const t of S) { if (t === s) continue; const x = cross(w, t); if (!x) continue; const k = pos(x, w), j = pos(x, t); if (k > 1 && k < m && j > -th / 2 && j < segLen(t) + th / 2) m = k; } return m; };

@@ -8,7 +8,13 @@
   const metres = f => (f.walls || []).filter(w => hyp(w.b[0] - w.a[0], w.b[1] - w.a[1]) > f.ppm * 0.05).map(w => ({ a: [w.a[0] / f.ppm, w.a[1] / f.ppm], b: [w.b[0] / f.ppm, w.b[1] / f.ppm], ops: (w.ops || []).map(o => ({ ...o, s: o.s / f.ppm, e: o.e / f.ppm })).filter(o => o.e - o.s > 0.05).sort((p, q) => p.s - q.s) }));
 
   // A floor without measurements of its own takes the size of one that has them, when their outlines are about the same.
-  function shareScale(map) {
+  // "fix" is given when the reader has just corrected a floor's size: { floor, was: its pixels a metre before }.
+  function shareScale(map, fix) {
+    // With no other floor to go by, the floors that went with the corrected one still do, however far it moved.
+    if (fix && !map.floors.some(f => f !== fix.floor && (f.scaleFrom === 'read' || f.scaleFrom === 'user'))) {
+      const span = (f, ppm) => { const b = boxOf(f.walls); return Math.max(b.x1 - b.x0, b.z1 - b.z0) / ppm; }, was = span(fix.floor, fix.was);
+      for (const f of map.floors) if (f !== fix.floor) { const tied = f.scaleFrom === 'floor', k = span(f, f.ppm) / was; if (tied || (f.walls.length > 2 && k > 0.72 && k < 1.38)) { f.ppm *= (tied ? 1 : k) * fix.floor.ppm / fix.was; f.scaleFrom = 'floor'; } }
+    }
     const good = map.floors.find(f => (f.scaleFrom === 'read' || f.scaleFrom === 'user') && f.walls.length > 2); if (!good) return; const g = boxOf(metres(good)), gl = Math.max(g.x1 - g.x0, g.z1 - g.z0);
     // plans cut from one sheet are drawn to one scale
     for (const f of map.floors) if (f !== good && f.sheet && good.sheet && f.sheet.id === good.sheet.id && f.scaleFrom !== 'read' && f.scaleFrom !== 'user') { f.ppm = good.ppm * f.sheet.k / good.sheet.k; f.scaleFrom = 'floor'; }

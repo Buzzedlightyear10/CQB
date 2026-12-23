@@ -49,7 +49,7 @@ P3 = [
                      actor(1, [[0, 230, 296, -90], [2, 240, 250, -90], [3.5, 200, 180, -120]], cone=100, spread=40, nocone=[[0, 2]]),
                      actor(2, [[0, 250, 296, -90], [2.3, 260, 250, -90], [3.8, 330, 190, -60]], cone=100, spread=40, nocone=[[0, 2.3]]),
                      {"k": "h", "p": [[0, 100, 80, 0]], "unseen": [[0, 99]]}],
-          "labels": [[None, None, 335, 104, "main house", "m", "middle", "dl sm"], [None, None, 100, 85, "store", "m", "middle", "dl sm"], [None, None, 105, 230, "shed", "m", "middle", "dl sm"], [None, None, 300, 220, "courtyard", "r", "middle", "dl sm"]]},
+          "labels": [[None, None, 335, 104, "main house", "m", "middle", "dl sm"], [None, None, 100, 65, "store", "m", "middle", "dl sm"], [None, None, 105, 230, "shed", "m", "middle", "dl sm"], [None, None, 300, 220, "courtyard", "r", "middle", "dl sm"]]},
     "n": "Many villages and towns in South Asia and the Middle East are built as walled compounds: a high outer wall with one gate, an open courtyard, a main house and smaller outbuildings for stores, animals or guests. The courtyard is a trap. It is open, overlooked from every window and roof and the gate is the most obvious way in. Treat the whole compound as one building with an outdoor room in the middle."},
    {"d": "cards", "h": "Getting through the wall",
     "p": ["Avoid the gate if it is watched", "Breach or climb at a blind spot", "Put eyes on the roofs first"],

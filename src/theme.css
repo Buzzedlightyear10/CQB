@@ -216,6 +216,11 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;heigh
 .count{font-size:16px}.sh{font-size:clamp(30px,3vw,44px);line-height:1.04;margin-top:8px}
 .pts{gap:0;margin-top:20px}.pts li{padding:11px 0;font-size:18px;font-weight:600;line-height:1.35;border-top:1px solid var(--line)}.pts li::before{content:none}
 .cap{border:0;padding:0;margin-top:22px;font-size:17.5px;line-height:1.55;color:#9BA2A6}.cap span{transition:color .2s}.cap span.now{background:none;color:#fff}
+/* an upright phone has the full captions below the fold, so the sentence being spoken also sits under the picture; all of them share one cell, which keeps its height steady */
+.live{display:none;margin:0;padding:10px var(--g) 2px;font-size:16px;line-height:1.45;color:#fff}.live span{grid-area:1/1;visibility:hidden}.live span.now{visibility:visible}
+@media(max-width:899px) and (min-height:521px){.live:not([hidden]){display:grid}}
+.ex2{display:none}@media(max-width:899px) and (min-height:521px){.ptop .exnote{display:none}.ex2:not([hidden]){display:block;flex:none;margin:0;padding:8px var(--g) 0}.fig.max .ex2,.fig.max .live{display:none}}
+@media(max-width:420px){.lacts .lg{display:none}}
 .text.in-next>*{animation:inr .3s var(--out) both}.text.in-prev>*{animation:inl .3s var(--out) both}
 .controls{background:#000;border:0;backdrop-filter:none;gap:4px;padding:20px var(--g) calc(16px + env(safe-area-inset-bottom));justify-content:flex-start}
 .ntrack{position:absolute;left:var(--g);right:var(--g);top:0;height:4px;background:#34393C;overflow:hidden}.ntrack i{display:block;height:100%;background:#fff;transform:scaleX(0);transform-origin:0 50%}

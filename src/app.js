@@ -11,6 +11,7 @@
   const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const shuffle = n => { const o = [...Array(n).keys()]; for (let i = n - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [o[i], o[j]] = [o[j], o[i]]; } return o; };
   const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const ended = s => /[.!?:]$/.test(String(s).trim()) ? s : s + '.';
 
   // ---- progress (per browser) ----
   const KEY = 'cqb-progress-v1';
@@ -628,6 +629,8 @@
     try { explore = sessionStorage.getItem('cqb-explore') === '1'; } catch (e) { }
     if (!window.Guide.on) { prog.last = id; save(); setPhase(lesson.phase); } // the guide only shows the page
     const nextAny = ALL[ALL.indexOf(lesson) + 1];
+    // Shown at the top, or under the picture on an upright phone, where at the top it pushes the spoken line out of view.
+    const exnote = (cls = '') => `<p class="exnote${cls}" ${explore ? '' : 'hidden'}>Explore mode: no questions and no auto-advance. Tap any scene, switch Plan or 3D, drag the view, slow it down or scrub. Press play if you want the narration.</p>`;
     let narrSrc = null, tStart = 0, tDur = 1, heldF = 0;
     const clipDur = () => { if (audio.duration && isFinite(audio.duration)) return audio.duration; const s = lesson.scenes[si]; return (narr === 'hi' && audio.dataset.k && audio.dataset.k.startsWith('hi:') ? s.durH : s.dur) || null; };
     const narrF = () => narrSrc === 'audio' ? (clipDur() ? Math.min(1, audio.currentTime / clipDur()) : null) : narrSrc === 'timer' ? Math.min(1, (performance.now() - tStart) / tDur) : narrSrc === 'held' ? heldF : null;
@@ -648,12 +651,13 @@
         <div class="lacts" role="group" aria-label="Lesson options">
           <button class="lb" id="lexplore" aria-pressed="${explore}">Explore freely</button>
           <button class="lb" id="lrestart">Restart lesson</button>
-          ${nextAny ? `<a class="lb" href="#/lesson/${nextAny.id}">Next lesson: ${nextAny.num || nextAny.id}</a>` : '<a class="lb" href="#/">Back to the course</a>'}
+          ${nextAny ? `<a class="lb" href="#/lesson/${nextAny.id}"><span>Next<span class="lg"> lesson</span>: ${nextAny.num || nextAny.id}</span></a>` : '<a class="lb" href="#/">Back to the course</a>'}
         </div>
-        <p class="exnote" ${explore ? '' : 'hidden'}>Explore mode: no questions and no auto-advance. Tap any scene, switch Plan or 3D, drag the view, slow it down or scrub. Press play if you want the narration.</p>
+        ${exnote()}
       </div>
       <div class="stage">
         <div class="fig"><div class="figbar"><div class="callout" hidden></div><div class="vt" role="group" aria-label="View" hidden><button class="vtb" data-v="film" aria-pressed="false" hidden>Film</button><button class="vtb" data-v="2d" aria-pressed="true">Plan</button><button class="vtb" data-v="3d" aria-pressed="false">3D</button></div><button class="fsb" type="button" aria-pressed="false" aria-label="Expand animation">Expand</button></div>${svg('scene')}<div class="view3d" hidden></div><div class="film" hidden><video playsinline muted preload="auto" disablepictureinpicture></video><div class="cap3d" hidden></div><div class="fload" hidden>Loading film…</div></div>
+          <p class="live" aria-hidden="true"></p>${exnote(' ex2')}
           <div class="anim" role="group" aria-label="Animation controls"><button class="ab" id="apause" aria-label="Pause animation">Pause</button><button class="ab async" id="async" aria-pressed="false" hidden title="Animation follows the narration">In sync</button>
             <div class="seg2">${[0.25, 0.5, 1].map(v => `<button class="ab sp" data-s="${v}" aria-pressed="${v === 1}">${v === 1 ? '1×' : v === 0.5 ? '½×' : '¼×'}</button>`).join('')}</div>
             <input type="range" id="ascrub" min="0" max="8" step="0.05" value="0" aria-label="Animation timeline"></div>
@@ -678,7 +682,7 @@
       <div class="overlay" hidden></div>
     </div>`;
 
-    const fig = $('.scene', app), cap = $('.cap', app);
+    const fig = $('.scene', app), cap = $('.cap', app), live = $('.live', app);
     let sentences = [], dh = null;
 
     let loopLen = 10;
@@ -769,11 +773,12 @@
     function drawCaptions(s) {
       const hi = narr === 'hi' && !!s.nh, text = hi ? s.nh : s.n;
       sentences = text.match(/[^.!?।]+[.!?।]+/g) || [text];
-      cap.lang = hi ? 'hi' : 'en';
-      cap.innerHTML = sentences.map((x, k) => `<span data-k="${k}">${esc(x.trim())} </span>`).join('');
+      cap.lang = live.lang = hi ? 'hi' : 'en';
+      cap.innerHTML = live.innerHTML = sentences.map((x, k) => `<span data-k="${k}">${esc(x.trim())} </span>`).join('');
+      live.firstChild.classList.add('now'); // the line under the picture, on an upright phone
     }
     function show(i, autoplay) {
-      stopAudio(); if (narrSrc) narrSrc = null;
+      stopAudio(); if (narrSrc) narrSrc = null; try { audio.currentTime = 0; } catch (e) { } // a scene shown anew is narrated from the start
       const txt = $('.text', app); txt.classList.remove('in-next', 'in-prev'); if (i !== si) { void txt.offsetWidth; txt.classList.add(i > si ? 'in-next' : 'in-prev'); }
       si = i; const s = lesson.scenes[i];
       clearDiagrams(); stop3D(); stopFilm(); CLK.reset(); CLK.paused = false; pauseLabel();
@@ -784,7 +789,7 @@
       $('.sh', app).textContent = s.h;
       $('.pts', app).innerHTML = s.p.map(x => `<li>${esc(x)}</li>`).join('');
       drawCaptions(s);
-      cap.hidden = !captions;
+      cap.hidden = live.hidden = !captions;
       app.querySelectorAll('.dot').forEach((d, k) => { d.classList.toggle('cur', k === i); d.classList.toggle('seen', k < i); if (k === i) d.setAttribute('aria-current', 'step'); else d.removeAttribute('aria-current'); });
       $('#prev').disabled = i === 0;
       if (autoplay) play(); else setPlaying(false);
@@ -792,7 +797,7 @@
     function highlight(frac) {
       const total = sentences.reduce((a, x) => a + x.length, 0); let acc = 0, k = 0;
       for (; k < sentences.length; k++) { acc += sentences[k].length; if (acc / total >= frac) break; }
-      cap.querySelectorAll('span').forEach((sp, j) => sp.classList.toggle('now', j === k));
+      for (const box of [cap, live]) box.querySelectorAll('span').forEach((sp, j) => sp.classList.toggle('now', j === Math.min(k, sentences.length - 1)));
     }
     function play() {
       clearTimeout(advanceT);
@@ -907,7 +912,7 @@
         <p class="dk">${lesson.phase === 'E' ? 'Case study' : 'Lesson'} ${lesson.num || lesson.id} complete</p>
         <h3 id="de">${esc(lesson.title)}</h3>
         <p class="aim">${esc(lesson.aim)}</p>
-        <ul class="recap">${lesson.scenes.map(s => `<li><strong>${esc(s.h)}.</strong> ${esc(s.p.join('. '))}.</li>`).join('')}</ul>
+        <ul class="recap">${lesson.scenes.map(s => `<li><strong>${esc(ended(s.h))}</strong> ${esc(s.p.map(ended).join(' '))}</li>`).join('')}</ul>
         ${lesson.drill ? `<div class="drill"><p class="dk2">Now do it on the ground</p><p>${esc(lesson.drill.do)}</p><p class="std"><strong>Standard.</strong> ${esc(lesson.drill.std)}</p></div>` : ''}
         <div class="row">${next ? `<a class="btn primary" href="#/lesson/${next.id}">Next: ${lesson.phase === 'E' ? 'case study' : 'lesson'} ${next.num || next.id}</a>` : (lesson.phase === 'E' ? '<a class="btn primary" href="#/annex/E">All case studies</a>' : `<a class="btn primary" href="#/test/${lesson.phase}">Take the phase ${lesson.phase} test</a>`)}
         <button class="btn" id="replay">Replay this lesson</button><a class="btn" href="#/">Back to the course</a></div>
@@ -919,14 +924,14 @@
     $('#play').onclick = () => playing ? pause() : play();
     $('#lexplore').onclick = (e) => {
       explore = !explore; try { sessionStorage.setItem('cqb-explore', explore ? '1' : '0'); } catch (er) { }
-      e.currentTarget.setAttribute('aria-pressed', explore); $('.exnote').hidden = !explore;
+      e.currentTarget.setAttribute('aria-pressed', explore); app.querySelectorAll('.exnote').forEach(x => x.hidden = !explore);
       if (explore) { CLK.follow = null; stopAudio(); setPlaying(false); closeDialog(); }
     };
     $('#lrestart').onclick = () => { closeDialog(); answered = {}; show(0, !explore); window.scrollTo(0, 0); };
     $('#next').onclick = () => { if (si < lesson.scenes.length - 1) show(si + 1, playing); else finish(); };
     $('#prev').onclick = () => { if (si > 0) show(si - 1, playing); };
     $('#rate').onclick = (e) => { rate = RATES[(RATES.indexOf(rate) + 1) % RATES.length]; e.currentTarget.textContent = `${rate}×`; e.currentTarget.setAttribute('aria-label', rateName()); audio.playbackRate = rate; };
-    $('#cc').onclick = (e) => { captions = !captions; cap.hidden = !captions; e.currentTarget.setAttribute('aria-pressed', captions); };
+    $('#cc').onclick = (e) => { captions = !captions; cap.hidden = live.hidden = !captions; e.currentTarget.setAttribute('aria-pressed', captions); };
     $('#narr').onclick = (e) => { const was = playing; nextNarr(); e.currentTarget.innerHTML = NARR_LABEL[narr]; e.currentTarget.setAttribute('aria-label', narrName()); stopAudio(); drawCaptions(lesson.scenes[si]); if (was) play(); else setPlaying(false); };
     app.querySelectorAll('.dot').forEach(d => d.onclick = () => show(+d.dataset.i, playing));
     document.onkeydown = (e) => {
@@ -941,7 +946,7 @@
     show(0, false);
     // Start straight away: arriving here was a tap, so the browser allows sound.
     const player = $('.player', app);
-    setTimeout(() => { if (player.isConnected && !playing && !window.Guide.on) play(); }, 150); // not if the reader has already moved on, or the guide is showing the page
+    setTimeout(() => { if (player.isConnected && !playing && !explore && !window.Guide.on) play(); }, 150); // not if the reader has already moved on or is exploring, or the guide is showing the page
   }
 
   // Swipe left or right on the picture or captions to change scene. Attached once: adding it for every lesson made
