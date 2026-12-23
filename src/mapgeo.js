@@ -34,6 +34,8 @@
     W.floors.forEach((f, i) => { for (const w of f.walls) { raise(W, w, f.th, i * fh, H); const L = hyp(w.b[0] - w.a[0], w.b[1] - w.a[1]), k = Math.max(f.th + 0.05, 0.33) / 2 / L, ex = (w.b[0] - w.a[0]) * k, ez = (w.b[1] - w.a[1]) * k; block(W, [w.a[0] - ex, w.a[1] - ez], [w.b[0] + ex, w.b[1] + ez], Math.max(f.th + 0.05, 0.33), i * fh + H, (i + 1) * fh, 'wall'); } });
     // low rails round the hole in the floor above each staircase, open where the stairs arrive
     for (const s of W.stairs) { const y = s.y1, T = 0.05, side = { n: [s.x0, s.z0, s.x1, s.z0], s: [s.x0, s.z1, s.x1, s.z1], w: [s.x0, s.z0, s.x0, s.z1], e: [s.x1, s.z0, s.x1, s.z1] }; for (const k in side) { if (k === s.up) continue; const [a, b, c, d] = side[k]; if (!W.floors[s.lv + 1].walls.some(w => near(w, (a + c) / 2, (b + d) / 2) < 0.35)) block(W, [a, b], [c, d], T, y, y + 0.95, 'rail'); } }
+    // furniture: solid, but low pieces can be seen over
+    const TALL = { bed: 0.6, sofa: 0.8, table: 0.75, cupboard: 1.9, worktop: 0.92, box: 0.8 }; W.items = []; map.floors.forEach((f, i) => { for (const q of f.items || []) { const F = W.floors[i], w = q.w / f.ppm, d = q.h / f.ppm; if (!(w > 0.1 && d > 0.1)) continue; const x = (q.x + q.w / 2) / f.ppm + F.dx, z = (q.y + q.h / 2) / f.ppm + F.dz, h = TALL[q.kind] || 0.8, y = i * fh; W.items.push({ x, z, y, w, d, h, kind: TALL[q.kind] ? q.kind : 'box', face: q.face || 's' }); block(W, [x - w / 2, z], [x + w / 2, z], d, y, y + h, 'item'); } });
     W.start = begin(W); return W;
   }
   const near = (w, x, z) => { const vx = w.b[0] - w.a[0], vz = w.b[1] - w.a[1], t = clamp(((x - w.a[0]) * vx + (z - w.a[1]) * vz) / (vx * vx + vz * vz), 0, 1); return hyp(x - w.a[0] - vx * t, z - w.a[1] - vz * t); };
