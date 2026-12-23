@@ -8,9 +8,7 @@ fonts = {
  '__PLEX400__': glob.glob('fontsource-ibm*/files/ibm-plex-sans-latin-400-normal.woff2')[0],
  '__PLEX500__': glob.glob('fontsource-ibm*/files/ibm-plex-sans-latin-500-normal.woff2')[0],
  '__PLEX600__': glob.glob('fontsource-ibm*/files/ibm-plex-sans-latin-600-normal.woff2')[0],
- '__BEBAS400__': 'font-bebas-neue-400.woff2',
- '__BARLOW400__': 'font-barlow-400.woff2',
- '__BARLOW600__': 'font-barlow-600.woff2',
+ '__ARCHIVO__': 'font-archivo.woff2',
 }
 ph, cases, refs = lessons_all.load()
 only = [int(x) for x in os.environ.get('PHASES', '').split(',') if x] or sorted(ph)
@@ -203,14 +201,23 @@ data['mobile'] = os.environ.get('MOBILE') == '1'
 data['web'] = bool(AFILES) and not os.environ.get('DESKTOP')
 data['desktop'] = bool(os.environ.get('DESKTOP'))
 data['langs'] = LANGS
+# Pictures: pic/<phase>.webp fills the screen, pic/t<phase>.webp is its tile on the phase strip. Files beside the
+# page on the website and in the desktop app, inside it in the single-file edition.
+pics = {}
+for p in sorted(glob.glob('pic/*.webp')):
+    n = os.path.basename(p)
+    if AFILES:
+        import shutil as _sh2
+        os.makedirs(os.path.join(AFILES, 'p'), exist_ok=True); _sh2.copyfile(p, os.path.join(AFILES, 'p', n))
+        pics[n[:-5]] = f"p/{n}?{hashlib.md5(open(p, 'rb').read()).hexdigest()[:6]}"
+    else: pics[n[:-5]] = 'data:image/webp;base64,' + _b64(p)
+data['pics'] = pics
 html = open('template.html').read()
 for k, v in fonts.items(): html = html.replace(k, _b64(v))
-# Emblem artwork: each art-<name>.webp becomes the CSS variable --art-<name>.
 html = html.replace('__THEME__', open('theme.css').read() + open('map.css').read())
-html = html.replace('__ART__', ''.join(f'  --art-{p[4:-5]}:url(data:image/webp;base64,{_b64(p)});\n' for p in sorted(glob.glob('art-*.webp'))))
 import base64 as _b64
 _nph = len([p for p in phases if p.get('full')]); _nls = sum(len(p.get('full') or []) for p in phases)
-html = html.replace('__COVER__', 'data:image/jpeg;base64,' + _b64.b64encode(open('cover.jpg','rb').read()).decode()).replace('__HERO__', 'data:image/jpeg;base64,' + _b64.b64encode(open('hero.jpg','rb').read()).decode()).replace('__NPH__', str(_nph)).replace('__NLS__', str(_nls))
+html = html.replace('__COVER__', pics['cover']).replace('__NPH__', str(_nph)).replace('__NLS__', str(_nls))
 html = html.replace('__DATA__', json.dumps(data, ensure_ascii=False).replace('</', '<\\/'))
 if os.environ.get('INERT', '1') == '1' and not AFILES:
     # Keep clips out of the JavaScript parser: inert text blocks at the end of the page, decoded only when played.
@@ -231,7 +238,7 @@ html = html.replace('__THREE3D__', 'window.CQB_TEX = ' + json.dumps(_tex) + ';\n
 # Build a map: reads drawings and turns them into places to walk round.
 html = html.replace('__MAP__', '\n'.join(open(f'{f}.js').read() for f in ('mapread', 'mapgeo', 'mapscene', 'mapkit', 'mapplay', 'mapui')))
 html = html.replace('__DIAGRAMS__', open('diagrams.js').read())
-html = html.replace('__APP__', open('app.js').read())
+html = html.replace('__APP__', open('scroll.js').read() + open('app.js').read())
 out = sys.argv[1] if len(sys.argv) > 1 else 'preview.html'
 if AFILES:
     # Website mode: home-screen app with offline support.
@@ -241,9 +248,9 @@ if AFILES:
             '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="CQB">')
     html = html.replace('<meta name="theme-color"', head + '<meta name="theme-color"', 1)
     ver = _hl.md5(html.encode()).hexdigest()[:10]
-    open(os.path.join(AFILES, 'sw.js'), 'w').write(open('sw_template.js').read().replace('__VER__', ver))
+    open(os.path.join(AFILES, 'sw.js'), 'w').write(open('sw_template.js').read().replace('__VER__', ver).replace('__PICS__', json.dumps(sorted(v.split('?')[0] for v in pics.values()))))
     json.dump({"name": "CQB Training Package", "short_name": "CQB", "start_url": "./index.html", "scope": "./", "display": "standalone",
-               "background_color": "#0D1417", "theme_color": "#0D1417",
+               "background_color": "#000000", "theme_color": "#000000",
                "icons": [{"src": "icon-192.png", "sizes": "192x192", "type": "image/png"}, {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}]},
               open(os.path.join(AFILES, 'manifest.webmanifest'), 'w'))
     # PDF and text readers for Build a map: separate files, fetched when first needed

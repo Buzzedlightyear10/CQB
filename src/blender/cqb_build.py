@@ -270,7 +270,7 @@ def build_materials(night=False):
     mat_basic('poly', hex2rgb('141618'), 0.45, 0.1)
     mat_basic('metal', hex2rgb('1B1D1F'), 0.35, 0.7)
     mat_basic('tanpoly', hex2rgb('8E7A57'), 0.55)
-    mat_basic('lens', hex2rgb('05130A'), 0.05, 0.0, emit=hex2rgb('3CFF7A'), emit_str=0.6 if night else 0.0)
+    mat_basic('lens', hex2rgb('05130A'), 0.05, 0.0, emit=hex2rgb('CFE6FF'), emit_str=0.6 if night else 0.0)
     mat_basic('akwood', hex2rgb('6B3D22'), 0.45, bump=0.2, bump_scale=40)
     for i, s in enumerate(('B98766', '9C6B4C', 'C99A79', '8A5A3E')): mat_basic(f'skin{i}', hex2rgb(s), 0.55, sss=0.12)
     mat_camo('threat_top0', [hex2rgb('3E3B33'), hex2rgb('2E2C27')], scale=4)

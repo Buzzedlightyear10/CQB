@@ -66,7 +66,7 @@
   const picker = (id, multi = true) => `<label class="btn primary mb-file"><input type="file" id="${id}" accept="image/*,application/pdf,.pdf"${multi ? ' multiple' : ''}>Choose a drawing</label>${TOUCH() ? `<label class="btn mb-file"><input type="file" id="${id}-cam" accept="image/*" capture="environment">Take a photo</label>` : ''}`;
   const onFiles = (box, id, f) => { for (const i of [id, id + '-cam']) { const el = box.querySelector('#' + i); if (el) el.onchange = () => { const L = [...el.files]; el.value = ''; if (L.length) f(L); }; } };
   async function listView() {
-    job++; host.innerHTML = `<div class="mb"><div class="ptop"><a class="back" href="#/">Course</a><h1 class="ptitle">Build a map</h1></div>
+    job++; host.innerHTML = `<div class="mb"><div class="ptop"><h1 class="ptitle">Build a map</h1></div>
       <p class="sub">Upload a blueprint or a hand sketch of any building and walk around it in 3D. Measurements written on the drawing set the size by themselves.</p>
       <div class="mb-drop mb-card"><div class="row">${picker('mbf')}</div><p class="fine">Photo, image or PDF. For several floors, choose one drawing for each, lowest floor first. Drawings stay on this device and are never sent anywhere.</p></div>
       <div class="mb-work" aria-live="polite"></div><h2 class="mb-h" hidden>My maps</h2><ul class="mb-list"></ul></div>`;
