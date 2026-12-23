@@ -753,7 +753,7 @@
       const has = can3d && window.CQB3D.has3D(s), hasFilm = !!s.film;
       vt.hidden = !(has || hasFilm); vt.querySelector('[data-v="2d"]').textContent = s.d === 'plan' ? 'Plan' : s.d === 'cards' ? 'Cards' : 'Diagram';
       vt.querySelector('[data-v="film"]').hidden = !hasFilm; vt.querySelector('[data-v="3d"]').hidden = !has;
-      let mode = forced || (hasFilm && pref !== '2d' && pref !== '3d' ? 'film' : (s.m3 && has && !(cards2d && s.d !== 'plan') ? '3d' : (pref || '2d')));
+      let mode = forced || (hasFilm && pref !== '2d' ? (has && pref !== 'film' ? '3d' : 'film') /* live 3D first: its figures walk properly, the rendered films do not */ : (s.m3 && has && !(cards2d && s.d !== 'plan') ? '3d' : (pref || '2d')));
       if (mode === 'film' && !hasFilm) mode = has ? '3d' : '2d';
       if (mode === '3d' && !has) mode = '2d';
       vt.querySelectorAll('.vtb').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === mode));

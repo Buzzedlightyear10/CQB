@@ -21,3 +21,26 @@ test('finds a flight of stairs by its treads and which way it climbs', () => {
   const got = R.read(s), c = h.X([7.5, 8.4]), o = { ...got, ppm: h.ppm, width: s.width, height: s.height, words: [{ text: 'UP', x0: c[0] - 8, x1: c[0] + 8, y0: c[1] - 6, y1: c[1] + 6 }] }, L = R.stairs(o); assert.equal(L.length, 1, JSON.stringify(L)); assert.ok(Math.abs(L[0].h - 2.5 * h.ppm) < 0.3 * h.ppm && Math.abs(L[0].w - h.ppm) < 0.2 * h.ppm); assert.equal(L[0].up, 'n'); assert.deepEqual(R.furnish({ ...o, stairs: L }).items, []);
   for (const k of ['solid', 'double', 'blue', 'sketch']) { const q = house(k); assert.deepEqual(R.stairs({ ...R.read(q.sheet), ppm: q.ppm, width: q.sheet.width, height: q.sheet.height }), [], k); }
 });
+// a bathroom: tub on the right wall, toilet on the top wall, basin on the wall below
+const { HOUSE } = require('./draw.js');
+const oval = (h, x, y, w, d, c = [90, 90, 90]) => { const o = h.X([x, y]), a = w * h.ppm / 2, b = d * h.ppm / 2; for (let i = 0; i < 60; i++) { const p = i / 30 * Math.PI, q = (i + 1) / 30 * Math.PI; h.sheet.line(o[0] + a * Math.cos(p), o[1] + b * Math.sin(p), o[0] + a * Math.cos(q), o[1] + b * Math.sin(q), 2, c); } };
+const box = (h, x, y, w, d) => { const a = h.X([x, y]), b = h.X([x + w, y + d]), s = h.sheet, c = [90, 90, 90]; s.line(a[0], a[1], b[0], a[1], 2, c); s.line(b[0], a[1], b[0], b[1], 2, c); s.line(b[0], b[1], a[0], b[1], 2, c); s.line(a[0], b[1], a[0], a[1], 2, c); };
+const washroom = (o = {}) => { const h = house('solid', { extras: false, ...o }); oval(h, 11.5, 2, 0.65, 1.4); box(h, 11.05, 1.1, 0.85, 1.8); oval(h, 10.4, 0.5, 0.34, 0.46); box(h, 10.2, 0.1, 0.4, 0.17); oval(h, 9.4, 3.68, 0.38, 0.27); return h; };
+test('a bath, a toilet and a basin are recognised, each facing away from its wall', () => {
+  const { list } = found(washroom()), of = k => list.filter(q => q.kind === k); assert.deepEqual(['bath', 'toilet', 'basin'].map(k => of(k).length), [1, 1, 1], JSON.stringify(list)); assert.deepEqual(['bath', 'toilet', 'basin'].map(k => of(k)[0].face), ['w', 's', 'n']);
+  assert.ok(!list.some(q => !['bath', 'toilet', 'basin'].includes(q.kind)), JSON.stringify(list));
+});
+test('one round chair by a wall is not a basin', () => { const h = house('solid', { extras: false }); oval(h, 9.4, 3.68, 0.38, 0.27); assert.deepEqual(found(h).list.filter(q => q.kind === 'basin'), []); });
+test('curves beside an opening do not turn it into a door', () => {
+  const walls = HOUSE.walls.map(w => w.b[0] === 5 && w.a[0] === 0 ? { ...w, ops: [[3, 3.9, 'g']] } : w), h = washroom({ house: { ...HOUSE, walls } }); oval(h, 3.45, 5.05, 0.66, 0.8); oval(h, 3.45, 4.25, 0.6, 0.4);
+  { const o = h.X([3, 4.6]); h.sheet.arc(o[0], o[1], 0.9 * h.ppm, 0.1, 1.17, 2, [90, 90, 90]); } // most of a door's swing, but no leaf
+  const { walls: W } = found(h), n = W.flatMap(w => w.ops).filter(o => o.k === 'd').length; assert.equal(n, 4);
+});
+test('stair treads across a gap do not make a door', () => {
+  const walls = HOUSE.walls.map(w => w.b[0] === 5 && w.a[0] === 0 ? { ...w, ops: [[3, 4, 'g']] } : w), h = house('solid', { extras: false, house: { ...HOUSE, walls } }); for (let i = 0; i < 8; i++) { const a = h.X([3, 4.8 + i * 0.25]), b = h.X([4, 4.8 + i * 0.25]); h.sheet.line(a[0], a[1], b[0], b[1], 2, [70, 70, 70]); }
+  assert.equal(found(h).walls.flatMap(w => w.ops).filter(o => o.k === 'd').length, 4);
+});
+test('lettering as thick as the walls is left out once it has been read', () => {
+  const h = house('solid', { extras: false }), s = h.sheet, a = h.X([8, 6]), t = 15, L = [[0, 0, 0, 60], [0, 30, 45, 30], [45, 0, 45, 60], [70, 0, 70, 60], [70, 0, 110, 60], [110, 0, 110, 60]]; for (const [p, q, r, v] of L) s.line(a[0] + p, a[1] + q, a[0] + r, a[1] + v, t); s.line(a[0], a[1] + 30, a[0] + 110, a[1] + 30, t);
+  const words = [{ text: 'HN', x0: a[0] - 9, y0: a[1] - 9, x1: a[0] + 119, y1: a[1] + 69 }], inside = g => g.walls.filter(w => [w.a, w.b].every(p => p[0] > a[0] - 12 && p[0] < a[0] + 122 && p[1] > a[1] - 12 && p[1] < a[1] + 72)).length; assert.equal(inside(R.read(s, { words })), 0); assert.equal(R.read(s, { words }).walls.length, 7);
+});
