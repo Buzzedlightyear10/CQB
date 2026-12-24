@@ -266,15 +266,20 @@
     const good = q => q.L > size * 0.9 && q.w > (ix1 - ix0) * 0.3 && q.h > (iy1 - iy0) * 0.3 && q.th > 0;
     // solid walls: clearly thicker than the pen lines
     const cut = Math.max(4, tw * 2.2 + 1) / 2, solid = tw < size * 0.012 && fatten(ink, cut); if (solid) { const q = worth(solid); if (good(q)) {
-      // thinner walls joined to those: inner walls on a soft blueprint are hardly thicker than its pen lines, but they run into the outer walls.
-      // Where the finest pen is two pixels or more, a stroke twice its width is wall weight; a one-pixel pen blurs to three, so there a wall needs five.
-      const tc = Math.max(4, tw * 1.6 + 1) / 2, thin = fatten(ink, tw >= 2 ? Math.min(tc, tw - 0.1) : tc), added = new Uint8Array(ink.length); if (thin) {
+      // thinner walls joined to those: inner walls on a soft blueprint are hardly thicker than its pen lines, but they run into the outer walls
+      const tc = Math.max(4, tw * 1.6 + 1) / 2, added = new Uint8Array(ink.length);
+      if (tw < 2) { const thin = fatten(ink, tc); if (thin) { const { lab, list } = parts(thin, W, H), on = new Uint8Array(list.length); for (let i = 0; i < thin.length; i++) if (solid[i] && thin[i]) on[lab[i]] = 1; for (let i = 0; i < thin.length; i++) if (thin[i] && on[lab[i]] && !solid[i]) { solid[i] = 1; added[i] = 1; } } }
+      // Where the finest pen is two pixels or more, a stroke twice its width is wall weight (a one-pixel pen blurs to three, so there a wall
+      // needs five, as above).
+      else { const thin = fatten(ink, Math.min(tc, tw - 0.1)); if (thin) {
         // joined to the walls, or to a piece that is, across a hairline: a hollow wall's two faces leave a pale seam where walls meet
         const J = Math.max(2, Math.round(tw * 1.5)), near = dist(thin, W, H, 1), { lab, list } = parts(thin.map((v, i) => near[i] <= J ? 1 : 0), W, H), on = new Uint8Array(list.length); for (let i = 0; i < thin.length; i++) if (solid[i] && thin[i]) on[lab[i]] = 1;
         // A thinner stretch on a wall's own line, between two pieces of it and wider than a junction, is a window or a doorway drawn in that wall: it
         // stays open.
         const D = Math.round(size * 0.1), gz = new Uint8Array(ink.length); for (let o = 0; o < 2; o++) { const A = o ? H : W, B = o ? W : H, at = (a, b) => o ? a * W + b : b * W + a; for (let b = 0; b < B; b++) { let last = -1; for (let a = 0; a < A;) { if (!solid[at(a, b)]) { a++; continue; } let e = a; while (e < A && solid[at(e, b)]) e++; if (e - a >= q.th * 2) { if (last >= 0 && a - last >= q.th * 2 && a - last <= D) for (let k = last; k < a; k++) gz[at(k, b)] = 1; last = e; } a = e; } } }
-        for (let i = 0; i < thin.length; i++) if (thin[i] && on[lab[i]] && !solid[i] && !gz[i]) { solid[i] = 1; added[i] = 1; } }
+        // An elevation's window frames and trim are drawn in the same weight, among its siding and shingles: none of that is wall.
+        for (const b of sideViews(ink, pen, W, H, tw)) for (let y = b.y0; y < b.y1; y++) gz.fill(1, y * W + b.x0, y * W + b.x1);
+        for (let i = 0; i < thin.length; i++) if (thin[i] && on[lab[i]] && !solid[i] && !gz[i]) { solid[i] = 1; added[i] = 1; } } }
       return { mask: solid, th: q.th, style: 'solid', tw, thin: added }; } }
     // walls drawn as two lines: find the usual spacing between long parallel lines and fill between them
     const runs = min => { const L = [new Uint8Array(ink.length), new Uint8Array(ink.length)]; for (let o = 0; o < 2; o++) { const A = o ? H : W, B = o ? W : H, at = (a, b) => o ? a * W + b : b * W + a; for (let b = 0; b < B; b++) for (let a = 0; a < A;) { if (!ink[at(a, b)]) { a++; continue; } let e = a; while (e < A && ink[at(e, b)]) e++; if (e - a >= min) for (let k = a; k < e; k++) L[o][at(k, b)] = 1; a = e; } } return L; }, long = runs(size * 0.035);
@@ -685,6 +690,16 @@
     const top = Math.max(0, ...B.map(A)); B = B.filter(q => A(q) > top * 0.22 && Math.min(q.x1 - q.x0, q.y1 - q.y0) > size * 0.12); if (B.length < 2) return [];
     // room for the measurements round each one, but not into the next
     const pad = size * 0.045; return B.map(q => { const o = { x0: q.x0 - pad, y0: q.y0 - pad, x1: q.x1 + pad, y1: q.y1 + pad, in: q }; for (const t of B) { if (t === q) continue; if (Math.min(q.y1, t.y1) > Math.max(q.y0, t.y0)) { if (t.x0 >= q.x1) o.x1 = Math.min(o.x1, (t.x0 + q.x1) / 2); if (t.x1 <= q.x0) o.x0 = Math.max(o.x0, (t.x1 + q.x0) / 2); } if (Math.min(q.x1, t.x1) > Math.max(q.x0, t.x0)) { if (t.y0 >= q.y1) o.y1 = Math.min(o.y1, (t.y0 + q.y1) / 2); if (t.y1 <= q.y0) o.y0 = Math.max(o.y0, (t.y1 + q.y0) / 2); } } o.x0 = Math.max(0, Math.round(o.x0)); o.y0 = Math.max(0, Math.round(o.y0)); o.x1 = Math.min(W, Math.round(o.x1)); o.y1 = Math.min(H, Math.round(o.y1)); return o; }).sort((a, b) => Math.abs(a.y0 - b.y0) > size * 0.1 ? a.y0 - b.y0 : a.x0 - b.x0);
+  }
+  // Side views on the sheet, from the drawing alone: an elevation draws its siding, shingles and brick as close rows of fine lines over
+  // much of itself, where a floor plan leaves its rooms open. Boxes of the drawings (the whole picture when it holds one) that do so.
+  function sideViews(ink, pen, W, H, tw) {
+    const pale = ink.pale || ink, T = 16, tx = Math.ceil(W / T), ty = Math.ceil(H / T), C = [new Float32Array(tx * ty), new Float32Array(tx * ty)];
+    for (let o = 0; o < 2; o++) { const A = o ? W : H, B = o ? H : W, at = (a, b) => o ? b * W + a : a * W + b; for (let b = 0; b < B; b++) for (let a = 0; a < A;) { if (!pale[at(a, b)]) { a++; continue; } let e = a; while (e < A && pale[at(e, b)]) e++; if (e - a <= tw * 2) { const c = (a + e) >> 1, x = o ? c : b, y = o ? b : c; C[o][((y / T) | 0) * tx + ((x / T) | 0)]++; } a = e; } }
+    // a tile crossed by fine lines at least every eight pixels, on average
+    const hz = new Uint8Array(tx * ty); for (let i = 0; i < hz.length; i++) if (Math.max(C[0][i], C[1][i]) >= T * 2) hz[i] = 1;
+    const D = drawings(ink, W, H, pen), B = D.length ? D : [{ x0: 0, y0: 0, x1: W, y1: H }];
+    return B.filter(b => { let n = 0, k = 0; for (let y = Math.floor(b.y0 / T); y < Math.ceil(b.y1 / T); y++) for (let x = Math.floor(b.x0 / T); x < Math.ceil(b.x1 / T); x++) { n++; k += hz[y * tx + x]; } return n && k >= n * 0.1; });
   }
   // What the title near each drawing says it is. level: 0 basement, 1 ground, 2 the one above, and so on; null when it isn't a floor plan
   function titles(boxes, words, size) {
