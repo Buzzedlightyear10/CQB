@@ -78,3 +78,5 @@ body.playing{overflow:hidden}
 .mp-tip{position:absolute;left:50%;top:calc(62px + var(--st));transform:translateX(-50%);max-width:min(560px,62%);margin:0;padding:11px 16px;background:rgba(0,0,0,.78);font-size:16.5px;text-align:center;pointer-events:none;transition:opacity .5s}
 .mp-tip.off{opacity:0}
 .mp-say{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.mb-svg .mb-doubt{fill:none;stroke:#b46509;stroke-width:2;stroke-dasharray:6 4;vector-effect:non-scaling-stroke;pointer-events:none;filter:drop-shadow(0 0 1px white)}
+.mb-sel [data-a="confirm"]{min-height:44px}
