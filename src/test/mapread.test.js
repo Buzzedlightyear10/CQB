@@ -268,3 +268,37 @@ test('pinholes in scanned wall ink preserve walls and openings', () => {
   check(got, truth, sheet.width);
   checkOps(got, truth, sheet.width);
 });
+
+// A blueprint drawn with a two-pixel pen, as a small sheet is once blown up: thick outer walls, inner walls only twice the pen's width
+// that stop a hair short of the walls they meet, door swings in the same pen, and windows in the outer walls whose glass line is as heavy as
+// an inner wall. Drawn half a pixel off the grid, so a two-pixel line covers two pixels.
+function penBlueprint() {
+  const K = 60, M = 120.5, ink = [235, 240, 250], s = new Sheet(HOUSE.w * K + M * 2, HOUSE.h * K + M * 2, [30, 70, 150]), X = p => [M + p[0] * K, M + p[1] * K], truth = [];
+  const rim = q => q.a[0] === q.b[0] ? q.a[0] === 0 || q.a[0] === HOUSE.w : q.a[1] === 0 || q.a[1] === HOUSE.h, onRim = p => HOUSE.walls.some(q => rim(q) && (q.a[0] === q.b[0] ? p[0] === q.a[0] : p[1] === q.a[1]));
+  for (const q of HOUSE.walls) {
+    const a = X(q.a), b = X(q.b), L = Math.hypot(b[0] - a[0], b[1] - a[1]), u = [(b[0] - a[0]) / L, (b[1] - a[1]) / L], n = [-u[1], u[0]], at = (d, o = 0) => [a[0] + u[0] * d + n[0] * o, a[1] + u[1] * d + n[1] * o], R = rim(q), t = R ? 14 : 4;
+    const lo = R ? -t / 2 : onRim(q.a) ? 8 : 3, hi = R ? L + t / 2 : L - (onRim(q.b) ? 8 : 3), ops = q.ops.map(([p, e, k, hinge = 0, side = 1]) => ({ s: p * K, e: e * K, k, hinge, side }));
+    let cur = lo; for (const o of [...ops, { s: hi, e: hi }]) { if (o.s - cur > 1) s.line(...at(cur), ...at(o.s), t, ink); cur = o.e; }
+    for (const o of ops) { const g = o.e - o.s; if (o.k === 'w') for (const [f, w] of [[-5, 2], [0, 4], [5, 2]]) s.line(...at(o.s, f), ...at(o.e, f), w, ink); else { const c = at(o.hinge ? o.e : o.s), tip = [c[0] + n[0] * o.side * g, c[1] + n[1] * o.side * g], other = at(o.hinge ? o.s : o.e), a0 = Math.atan2(other[1] - c[1], other[0] - c[0]); let a1 = Math.atan2(tip[1] - c[1], tip[0] - c[0]); while (a1 - a0 > Math.PI) a1 -= 2 * Math.PI; while (a1 - a0 < -Math.PI) a1 += 2 * Math.PI; s.line(...c, ...tip, 2, ink); s.arc(c[0], c[1], g, a0, a1, 2, ink); } }
+    truth.push({ a, b, ops: ops.map(o => ({ s: o.s, e: o.e, k: o.k })) });
+  }
+  return { sheet: s, truth };
+}
+test('inner walls twice as heavy as a two-pixel pen are walls, and the outer walls keep their windows', () => { const h = penBlueprint(), got = R.read(h.sheet); check(got, h.truth, h.sheet.width); checkOps(got, h.truth, h.sheet.width); });
+// The same plan with the front elevation of a house beside it, drawn in the same pens: its window frames and trim are as heavy as the
+// plan's inner walls, among close rows of siding and shingles.
+function withElevation() {
+  const h = penBlueprint(), p = h.sheet, ink = [235, 240, 250], bg = [30, 70, 150], s = new Sheet(p.width + 760, p.height, bg); for (let y = 0; y < p.height; y++) s.data.set(p.data.subarray(y * p.width * 4, (y + 1) * p.width * 4), y * s.width * 4);
+  const x0 = p.width + 60.5, x1 = x0 + 620, top = 300.5, base = 640.5, box = (a, b, c, d, w) => { s.line(a, b, c, b, w, ink); s.line(c, b, c, d, w, ink); s.line(c, d, a, d, w, ink); s.line(a, d, a, b, w, ink); }, fill = (a, b, c, d) => { for (let y = Math.ceil(b); y <= d; y++) for (let x = Math.ceil(a); x <= c; x++) s.dot(x, y, bg); };
+  for (let y = top + 8; y < base; y += 7) s.line(x0, y, x1, y, 2, ink); // siding
+  const apex = [(x0 + x1) / 2, top - 200]; for (let y = top - 6; y > apex[1] + 6; y -= 7) { const k = (top - y) / (top - apex[1]) * (x1 - x0 + 80) / 2; s.line(apex[0] - (x1 - x0 + 80) / 2 + k, y, apex[0] + (x1 - x0 + 80) / 2 - k, y, 2, ink); } // shingles
+  s.line(x0 - 40, top, ...apex, 4, ink); s.line(...apex, x1 + 40, top, 4, ink); s.line(x0 - 40, top, x1 + 40, top, 4, ink); s.line(x0 - 60, base, x1 + 60, base, 14, ink); s.line(x0, top, x0, base, 4, ink); s.line(x1, top, x1, base, 4, ink);
+  for (const wx of [x0 + 60, x0 + 200, x0 + 420, x0 + 520]) { fill(wx, 380, wx + 70, 480); box(wx, 380, wx + 70, 480, 4); s.line(wx + 35, 380, wx + 35, 480, 2, ink); s.line(wx, 430, wx + 70, 430, 2, ink); }
+  fill(x0 + 300, 470, x0 + 370, base - 8); box(x0 + 300, 470, x0 + 370, base - 7, 4);
+  return { ...h, sheet: s, elev: [x0 - 70, apex[1] - 10, x1 + 70, base + 10] };
+}
+test('the elevation beside a plan drawn with a two-pixel pen gives no doors, and the plan is read as before', () => {
+  const h = withElevation(), got = R.read(h.sheet), [a, b, c, d] = h.elev, inside = p => p[0] > a && p[0] < c && p[1] > b && p[1] < d;
+  const doors = got.walls.flatMap(w => w.ops.filter(o => o.k === 'd').map(o => { const L = len(w), t = (o.s + o.e) / 2 / L; return [w.a[0] + (w.b[0] - w.a[0]) * t, w.a[1] + (w.b[1] - w.a[1]) * t]; })).filter(inside);
+  assert.deepEqual(doors.map(p => p.map(Math.round)), []); check({ walls: got.walls.filter(w => !inside(w.a) && !inside(w.b)) }, h.truth, h.sheet.width); checkOps({ walls: got.walls.filter(w => !inside(w.a) && !inside(w.b)) }, h.truth, h.sheet.width);
+});
