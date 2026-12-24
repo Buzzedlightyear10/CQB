@@ -227,3 +227,11 @@ for (const style of ['solid', 'blueprint', 'double']) test(`walls on one line ei
   check(got, h.truth, s.width); checkOps(got, h.truth, s.width); assert.deepEqual(got.walls.filter(w => Math.abs(w.a[0] - x) < 8 && Math.abs(w.b[0] - x) < 8).flatMap(w => w.ops), []);
 });
 test('a window at the end of a flight of stairs is still a window', () => { for (const style of ['solid', 'blueprint']) { const h = house(style, { extras: false }), s = flight(h, style, Array.from({ length: 7 }, (_, i) => 12 - (i + 1) * 0.28), 5, 6.4); checkOps(R.read(s), h.truth, s.width); } });
+
+test('a coloured frame across a rendered gap outweighs an adjacent quarter circle', () => {
+  const { sheet } = house('rendered', { extras: false });
+  // The lower wall has a metre-wide opening with an inward arc.
+  for (const y of [764, 770, 776]) sheet.line(570, y, 650, y, 2, [55, 70, 200]);
+  const bottom = R.read(sheet).walls.find(w => Math.abs(w.a[1] - 770) < 4 && Math.abs(w.b[1] - 770) < 4);
+  assert.deepEqual(bottom.ops.map(o => o.k), ['w']);
+});
