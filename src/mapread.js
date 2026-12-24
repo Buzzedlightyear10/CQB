@@ -509,6 +509,15 @@
         if (!best) continue; if (best.x) for (const t of [best.t, best.v]) { const k = pos(best.x, t), e = k < 0 ? 'a' : k > segLen(t) ? 'b' : null; /* only ever lengthened: a wall that runs on past the corner meets another wall there */ if (!e || hyp(t[e][0] - best.x[0], t[e][1] - best.x[1]) >= L + R0) continue; t[e] = best.x.slice(); if (e === 'a') ops.set(t, (ops.get(t) || []).map(o => ({ ...o, s: o.s - k, e: o.e - k }))); } // openings are measured from the wall's start
         S.splice(S.indexOf(s), 1); ops.delete(s); go = true; break; } } }
     S = tidy(S, ops, { size, th, line, R0, W, H });
+    // On shaded plans isolate dark furniture outlines from the floor finish.
+    if (wallShade) {
+      const dark = new Uint8Array(W * H), d = img.data;
+      for (let i = 0; i < dark.length; i++) {
+        const j = i * 4;
+        if (ink[i] && d[j] * 0.3 + d[j + 1] * 0.59 + d[j + 2] * 0.11 < wallShade * 0.75) dark[i] = 1;
+      }
+      ink.rendered = dark;
+    }
     return { walls: S.map(s => ({ a: s.a, b: s.b, ops: ops.get(s) || [] })), th: line ? 0 : th, style: wm.style, axis: ax, ink, wallPix };
   }
 
@@ -691,7 +700,7 @@
   // with the fixtures put in, whatever else was read in their place goes; a worktop under a basin stays
   function fitted(o) { const X = fixtures(o), cut = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)), F = furniture(o); return [...F.filter(q => !X.some(x => x.kind === 'basin' ? cut(q, x) > q.w * q.h * 0.6 : cut(q, x) > Math.min(q.w * q.h, x.w * x.h) * 0.3)).map(q => X.some(x => x.kind === 'basin' && cut(q, x) > x.w * x.h * 0.4) ? { ...q, kind: 'box' } : q), ...X]; }
   function furniture({ walls, ink, th = 0, ppm, width: W, height: H, words = [], stairs: ST = [] }) {
-    if (!walls.length || !(ppm > 0) || !ink) return []; const letters = unlettered(ink, W, H), pale = (ink.pale || ink).slice(); { const gone = new Uint8Array(pale.length); let any = 0; for (let i = 0; i < gone.length; i++) if (ink[i] && !letters[i]) { gone[i] = 1; any = 1; } if (any) { const d = dist(gone, W, H, 1); for (let i = 0; i < gone.length; i++) if (d[i] < 2.5 && !letters[i]) pale[i] = 0; } } for (const s of ST) for (let y = Math.max(0, s.y - 3); y <= Math.min(H - 1, s.y + s.h + 3); y++) for (let x = Math.max(0, s.x - 3); x <= Math.min(W - 1, s.x + s.w + 3); x++) pale[y * W + x] = 0;
+    if (!walls.length || !(ppm > 0) || !ink) return []; const letters = unlettered(ink, W, H), pale = (ink.rendered || ink.pale || ink).slice(); { const gone = new Uint8Array(pale.length); let any = 0; for (let i = 0; i < gone.length; i++) if (ink[i] && !letters[i]) { gone[i] = 1; any = 1; } if (any) { const d = dist(gone, W, H, 1); for (let i = 0; i < gone.length; i++) if (d[i] < 2.5 && !letters[i]) pale[i] = 0; } } for (const s of ST) for (let y = Math.max(0, s.y - 3); y <= Math.min(H - 1, s.y + s.h + 3); y++) for (let x = Math.max(0, s.x - 3); x <= Math.min(W - 1, s.x + s.w + 3); x++) pale[y * W + x] = 0;
     const m = new Uint8Array(W * H), half = Math.max(th / 2 + 2, ppm * 0.05, 4), xs = walls.flatMap(w => [w.a[0], w.b[0]]), ys = walls.flatMap(w => [w.a[1], w.b[1]]), X0 = Math.min(...xs), X1 = Math.max(...xs), Y0 = Math.min(...ys), Y1 = Math.max(...ys);
     for (let y = Math.max(0, Y0 | 0); y < Math.min(H, Y1); y++) for (let x = Math.max(0, X0 | 0); x < Math.min(W, X1); x++) m[y * W + x] = pale[y * W + x];
     const wipe = (x0, y0, x1, y1, f) => { for (let y = Math.max(0, Math.floor(y0)); y <= Math.min(H - 1, y1); y++) for (let x = Math.max(0, Math.floor(x0)); x <= Math.min(W - 1, x1); x++) if (f(x, y)) m[y * W + x] = 0; }, keep = [];
@@ -717,11 +726,34 @@
     // the name of the room a piece stands in: the nearest label with no wall in between
     const names = words.map(w => ({ k: (/kitch|pantry|util/i.test(w.text) && 'kitchen') || (/bath|\bwc\b|w\.c|toilet|shower|\bwash/i.test(w.text) && 'bath') || (/bed\s?r|\bbed\b|master/i.test(w.text) && 'bed') || (/offic|study|meet|conf|class/i.test(w.text) && 'office') || (/living|lounge|family|dining|hall|sitting/i.test(w.text) && 'living'), c: [(w.x0 + w.x1) / 2, (w.y0 + w.y1) / 2] })).filter(n => n.k);
     const room = c => { let b = null, bd = 1e9; for (const n of names) { const d = hyp(n.c[0] - c[0], n.c[1] - c[1]); if (d < bd && !walls.some(w => { const s = (p, q, t) => (q[0] - p[0]) * (t[1] - p[1]) - (q[1] - p[1]) * (t[0] - p[0]); return s(w.a, w.b, c) * s(w.a, w.b, n.c) < 0 && s(c, n.c, w.a) * s(c, n.c, w.b) < 0; })) { bd = d; b = n.k; } } return b; };
-    const treads = q => { const o = q.w > q.h ? 1 : 0, L = lines[o].filter(l => o ? l[0] > q.x - 2 && l[0] < q.x + q.w + 2 && Math.min(l[2], q.y + q.h) - Math.max(l[1], q.y) > q.h * 0.55 : l[0] > q.y - 2 && l[0] < q.y + q.h + 2 && Math.min(l[2], q.x + q.w) - Math.max(l[1], q.x) > q.w * 0.55); return L.length >= 7; }; // a flight of stairs
+    const treads = q => { const o = q.w > q.h ? 1 : 0, L = lines[o].filter(l => o ? l[0] > q.x - 2 && l[0] < q.x + q.w + 2 && Math.min(l[2], q.y + q.h) - Math.max(l[1], q.y) > q.h * 0.55 : l[0] > q.y - 2 && l[0] < q.y + q.h + 2 && Math.min(l[2], q.x + q.w) - Math.max(l[1], q.x) > q.w * 0.55); if (L.length < 7) return false; if (!ink.rendered) return true;
+      // A solid fill generates many parallel strokes too. Real treads
+      // have spaces between them across the middle of the flight.
+      let runs = 0, prev = false;
+      for (let i = 0; i < (o ? q.w : q.h); i++) {
+        const x = Math.round(q.x + (o ? i : q.w / 2)), y = Math.round(q.y + (o ? q.h / 2 : i));
+        const on = m[y * W + x];
+        if (on && !prev) runs++;
+        prev = on;
+      }
+      return runs >= 5;
+    };
     return pick.filter(q => !treads(q)).slice(0, 60).map(p => {
       const w = p.w / ppm, h = p.h / ppm, lo = Math.min(w, h), hi = Math.max(w, h), ww = p.ww;
       const long = w >= h ? ['n', 's'] : ['w', 'e'], short = w >= h ? ['w', 'e'] : ['n', 's'], back = long.find(k => ww[k]), OP = { n: 's', s: 'n', e: 'w', w: 'e' }; let kind = 'table', face = w >= h ? 's' : 'e';
-      const rm = room([p.x + p.w / 2, p.y + p.h / 2]); if (lo >= (rm === 'bed' ? 0.8 : 1.05) && rm !== 'bath' && rm !== 'kitchen' && rm !== 'office' && lo <= 2.3 && hi >= 1.85 && hi <= 2.45 && (lo >= 1.15 || short.some(k => ww[k]))) { kind = 'bed'; const b = short.find(k => ww[k]) || back; face = b && short.includes(b) ? OP[b] : short[1]; if (lo > 1.7 && back && !short.some(k => ww[k])) face = OP[back]; }
+      // Two dark pillows separated by light bedding identify the head
+      // even on nearly square beds where the longer side is ambiguous.
+      const pillows = side => {
+        const vertical = side === 'n' || side === 's';
+        const darkAt = (across, depth) => {
+          const t = side === 's' || side === 'e' ? 1 - depth : depth;
+          return ink.rendered[Math.round(p.y + p.h * (vertical ? t : across)) * W + Math.round(p.x + p.w * (vertical ? across : t))];
+        };
+        return [0.09, 0.13, 0.17, 0.21].filter(d => darkAt(0.25, d) && darkAt(0.75, d) && !darkAt(0.5, d)).length >= 3;
+      };
+      const head = ink.rendered && lo >= 1.2 && hi <= 2.45 && Object.keys(ww).find(pillows);
+      const rm = room([p.x + p.w / 2, p.y + p.h / 2]); if (head && (!rm || rm === 'bed')) { kind = 'bed'; face = OP[head]; }
+      else if (lo >= (rm === 'bed' ? 0.8 : 1.05) && rm !== 'bath' && rm !== 'kitchen' && rm !== 'office' && lo <= 2.3 && hi >= 1.85 && hi <= 2.45 && (lo >= 1.15 || short.some(k => ww[k]))) { kind = 'bed'; const b = short.find(k => ww[k]) || back; face = b && short.includes(b) ? OP[b] : short[1]; if (lo > 1.7 && back && !short.some(k => ww[k])) face = OP[back]; }
       else if (back && lo <= 0.72 && hi >= 0.7) { kind = 'cupboard'; face = OP[back]; } else if (back && lo > 0.72 && lo <= 1.1 && hi >= 1.3) { kind = 'sofa'; face = OP[back]; } else if (lo < 0.62 && hi < 0.75) kind = 'box';
       if (kind === 'cupboard') kind = rm === 'kitchen' || rm === 'living' ? 'worktop' : rm === 'office' ? 'table' : rm === 'bath' ? 'box' : kind; if (rm === 'bath' || (rm === 'kitchen' && kind === 'sofa')) kind = rm === 'bath' ? 'box' : 'worktop'; if (rm === 'office' && kind === 'sofa') kind = 'table';
       return { x: Math.round(p.x), y: Math.round(p.y), w: Math.round(p.w), h: Math.round(p.h), kind, face };

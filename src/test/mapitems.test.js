@@ -44,3 +44,19 @@ test('lettering as thick as the walls is left out once it has been read', () => 
   const h = house('solid', { extras: false }), s = h.sheet, a = h.X([8, 6]), t = 15, L = [[0, 0, 0, 60], [0, 30, 45, 30], [45, 0, 45, 60], [70, 0, 70, 60], [70, 0, 110, 60], [110, 0, 110, 60]]; for (const [p, q, r, v] of L) s.line(a[0] + p, a[1] + q, a[0] + r, a[1] + v, t); s.line(a[0], a[1] + 30, a[0] + 110, a[1] + 30, t);
   const words = [{ text: 'HN', x0: a[0] - 9, y0: a[1] - 9, x1: a[0] + 119, y1: a[1] + 69 }], inside = g => g.walls.filter(w => [w.a, w.b].every(p => p[0] > a[0] - 12 && p[0] < a[0] + 122 && p[1] > a[1] - 12 && p[1] < a[1] + 72)).length; assert.equal(inside(R.read(s, { words })), 0); assert.equal(R.read(s, { words }).walls.length, 7);
 });
+
+test('filled tables and paired pillows on a shaded plan survive the stair check', () => {
+  const h = house('rendered', { extras: false }), s = h.sheet;
+  const fill = (x, y, w, d) => {
+    const a = h.X([x, y]), b = h.X([x + w, y + d]);
+    for (let j = a[1]; j <= b[1]; j++) s.line(a[0], j, b[0], j, 1, [30, 30, 40]);
+  };
+  for (const y of [5.6, 6.38]) fill(7, y, 1.5, 0.12);
+  for (const x of [7, 8.38]) fill(x, 5.6, 0.12, 0.9);
+  const bed = [0.12, 1.5, 1.6, 1.6];
+  for (const [x, y, w, d] of [[0, 0, 1.6, .04], [0, 1.56, 1.6, .04], [0, 0, .04, 1.6], [1.56, 0, .04, 1.6], [.08, .1, .3, .55], [.08, .95, .3, .55]]) fill(bed[0] + x, bed[1] + y, w, d);
+  const { list } = found(h);
+  const at = (kind, x, y) => list.find(q => q.kind === kind && Math.hypot(q.x - h.X([x, y])[0], q.y - h.X([x, y])[1]) < 12);
+  assert.ok(at('table', 7, 5.6), JSON.stringify(list));
+  assert.equal(at('bed', bed[0], bed[1])?.face, 'e', JSON.stringify(list));
+});
