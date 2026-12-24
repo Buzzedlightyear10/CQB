@@ -193,6 +193,27 @@
     return S.filter(s => segLen(s) > 2);
   }
 
+  // ---------- photographs on the sheet ----------
+  // A catalogue page prints a photo of the house beside its plan. Ink can't fill a broad stretch of a drawing (a dark area that
+  // wide counts as paper), but a photo's grain and shading do: wherever squares mostly covered in faint or dark ink cluster,
+  // clear the ink, a little round the edge too. Walls, hatching and lettering never pack that tightly over that much paper.
+  // Returns the share of the picture cleared.
+  function unphoto(ink, W, H) {
+    const t = Math.max(8, Math.round(Math.max(W, H) / 40)), tw = Math.ceil(W / t), th = Math.ceil(H / t), d = new Float32Array(tw * th), k = new Float32Array(tw * th), pale = ink.pale || ink;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = ((y / t) | 0) * tw + ((x / t) | 0); k[i]++; if (pale[y * W + x]) d[i]++; }
+    for (let i = 0; i < d.length; i++) d[i] /= k[i] || 1;
+    const at = (x, y) => x >= 0 && y >= 0 && x < tw && y < th ? d[y * tw + x] : 0, core = new Uint8Array(tw * th);
+    for (let y = 0; y < th; y++) for (let x = 0; x < tw; x++) if (at(x, y) > 0.5 && at(x - 1, y) > 0.5 && at(x + 1, y) > 0.5 && at(x, y - 1) > 0.5 && at(x, y + 1) > 0.5) core[y * tw + x] = 1;
+    const { lab, list } = parts(core, tw, th), off = new Uint8Array(tw * th); let any = false;
+    for (let i = 0; i < core.length; i++) if (core[i] && list[lab[i]].n >= 8) { off[i] = 1; any = true; } if (!any) return 0;
+    for (let r = 0; r < 3; r++) { const o = off.slice(); for (let y = 0; y < th; y++) for (let x = 0; x < tw; x++) if (!o[y * tw + x] && at(x, y) > (r ? 0.2 : 0) && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => x + a >= 0 && y + b >= 0 && x + a < tw && y + b < th && o[(y + b) * tw + x + a])) off[y * tw + x] = 1; }
+    // a photo is a rectangle: its sky and pale walls go with it, though too faint to count above
+    const P = parts(off, tw, th), gone = new Uint8Array(tw * th); let n = 0;
+    for (const p of P.list) if (p) for (let y = Math.max(0, p.y0 - 1); y <= Math.min(th - 1, p.y1 + 1); y++) for (let x = Math.max(0, p.x0 - 1); x <= Math.min(tw - 1, p.x1 + 1); x++) gone[y * tw + x] = 1;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (gone[((y / t) | 0) * tw + ((x / t) | 0)]) { const i = y * W + x; ink[i] = 0; if (ink.pale) ink.pale[i] = 0; n++; }
+    return n / (W * H);
+  }
+
   // ---------- which marks are walls ----------
   const DIM = 1400;
   // the ink without its lettering: bold labels are as thick as walls and would be taken for them
@@ -355,7 +376,7 @@
   // words: lettering already recognised on the drawing, so none of it is taken for wall
   function read(img, { words = [] } = {}) {
     const W = img.width, H = img.height, none = { walls: [], th: 0, style: 'none', axis: 0 }; if (W < 40 || H < 40) return none;
-    const ink = inkOf(img), size = Math.max(W, H); let cnt = 0; for (const v of ink) cnt += v; if (cnt < size * 0.3 || cnt > W * H * 0.6) return none;
+    const ink = inkOf(img), size = Math.max(W, H); if (unphoto(ink, W, H) > 0.45) return none; /* a photograph, not a drawing */ let cnt = 0; for (const v of ink) cnt += v; if (cnt < size * 0.3 || cnt > W * H * 0.6) return none;
     const pen = unlettered(ink, W, H), wi = wallInk(img, ink, W, H), wallShade = wi.shade || 0, wm = wallMask(unlettered(wi, W, H), W, H, pen), line = wm.style === 'line', mask = wm.mask; let th = Math.max(2, wm.th);
     // lettering and other small marks
     if (!line) unword(mask, words, W, H, th);

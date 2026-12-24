@@ -142,6 +142,21 @@ test('ignores a sheet border', () => { const h = house('solid'), s = h.sheet; fo
 test('a blank page has no walls', () => assert.deepEqual(R.read(new Sheet(600, 400)).walls, []));
 test('noise has few walls and does not crash', () => { const s = new Sheet(500, 400); for (let i = 0; i < 500 * 400; i++) { const v = s.rnd() * 255; s.data.set([v, v, v], i * 4); } assert.ok(R.read(s).walls.length < 12); });
 test('a very small picture does not crash', () => assert.deepEqual(R.read(new Sheet(5, 4)).walls, []));
+// a catalogue page: a printed photograph of the house (sky, a shaded roof, clapboard siding with windows, a lawn) beside its plan
+function photoOf(s, X0, Y0, w, h) {
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const n = s.rnd(), u = x / w, v = y / h, roof = v > 0.22 && v < 0.42 && Math.abs(u - 0.5) < 0.1 + (v - 0.22) * 1.9, wall = v >= 0.42 && v < 0.75 && u > 0.12 && u < 0.88, win = wall && v > 0.5 && v < 0.66 && [0.25, 0.45, 0.65].some(c => u > c && u < c + 0.1);
+    let g = 205 + 25 * v + (n - 0.5) * 30; if (roof) g = 70 + (n - 0.5) * 80 + 20 * Math.sin(y * 0.9); if (wall) g = 150 + 50 * Math.sin(y * 0.7) + (n - 0.5) * 40; if (win) g = 45 + (n - 0.5) * 40; if (v >= 0.75) g = 95 + (n - 0.5) * 110 + 30 * Math.sin(x * 0.3 + y * 0.2);
+    s.dot(X0 + x, Y0 + y, [g, g, g * 0.97]);
+  }
+}
+test('a photograph of the house beside its plan gets no walls, and the plan is still read', () => {
+  const h = house('solid'), a = h.sheet, P = Math.round(a.height * 0.9), X = P + 60, s = new Sheet(a.width + X, a.height); for (let y = 0; y < a.height; y++) s.data.set(a.data.subarray(y * a.width * 4, (y + 1) * a.width * 4), (y * s.width + X) * 4);
+  photoOf(s, 20, Math.round(a.height * 0.05), P, P); const got = R.read(s), mv = p => [p[0] + X, p[1]];
+  assert.deepEqual(got.walls.filter(w => Math.min(w.a[0], w.b[0]) < P + 30).map(w => [w.a.map(Math.round), w.b.map(Math.round)]), []);
+  check(got, h.truth.map(t => ({ ...t, a: mv(t.a), b: mv(t.b) })), a.width);
+  const p = new Sheet(P, P); photoOf(p, 0, 0, P, P); assert.deepEqual(R.read(p).walls, []);
+});
 // the sheet lying on a table, turned and seen at an angle
 function onTable(sheet, pts, W, H, col) {
   const o = new Sheet(W, H, col), Q = R.quad([[0, 0], [sheet.width, 0], [sheet.width, sheet.height], [0, sheet.height]], pts), inv = R.invert3(Q);
