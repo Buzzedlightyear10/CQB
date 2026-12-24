@@ -999,6 +999,8 @@ def build_scene(rec, res=(1280, 800), samples=8):
         A.ghost = None
         acts.append(A)
     C.acts = acts
+    if os.environ.get('CQB_MESHY'):   # our own team in the Meshy soldier, walked by this same rig (see meshy_soldier.py)
+        import meshy_soldier; meshy_soldier.dress(C, acts)
     # floor routes and points of domination (plan scenes)
     if not isM3:
         for A in acts:
