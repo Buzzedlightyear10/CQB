@@ -139,9 +139,28 @@ for (const style of ['sketch', 'solid']) for (const soft of [6, 30, 90]) test(`a
 const CORNER = { w: 12, h: 8, walls: [{ a: [0, 0], b: [12, 0], ops: [[2, 3.6, 'w']] }, { a: [12, 0], b: [12, 8], ops: [] }, { a: [0, 8], b: [12, 8], ops: [[5.6, 6.6, 'd', 0, -1]] }, { a: [0, 0], b: [0, 8], ops: [] }, { a: [5, 0], b: [5, 8], ops: [[0.45, 1.35, 'd', 0, 1], [4.4, 5.3, 'd', 0, 1]] }, { a: [0, 4], b: [12, 4], ops: [[7.3, 8.2, 'd', 0, 1]] }] };
 for (const [style, outer] of [['solid', 0.2], ['solid', 0.4], ['blue', 0.2], ['double', 0.2]]) test(`finds doors right beside a corner on a ${style} plan with ${outer} m outer walls`, () => { const h = house(style, { house: CORNER, outer }), got = R.read(h.sheet); check(got, h.truth, h.sheet.width); checkOps(got, h.truth, h.sheet.width); });
 test('ignores a sheet border', () => { const h = house('solid'), s = h.sheet; for (const [a, b, c, d] of [[20, 20, s.width - 20, 20], [20, s.height - 20, s.width - 20, s.height - 20], [20, 20, 20, s.height - 20], [s.width - 20, 20, s.width - 20, s.height - 20]]) s.line(a, b, c, d, 2); check(R.read(s), h.truth, s.width, { extra: 0 }); });
+test('the scanner showing round a crooked page is not a wall, and the sketch on the page is still read', () => {
+  const h = house('sketch'), s = h.sheet, W = s.width, H = s.height; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (y < 14 + x * 0.004 || x > W - 16 - y * 0.005) s.dot(x, y, [118, 118, 120]);
+  check(R.read(s), h.truth, W);
+});
 test('a blank page has no walls', () => assert.deepEqual(R.read(new Sheet(600, 400)).walls, []));
 test('noise has few walls and does not crash', () => { const s = new Sheet(500, 400); for (let i = 0; i < 500 * 400; i++) { const v = s.rnd() * 255; s.data.set([v, v, v], i * 4); } assert.ok(R.read(s).walls.length < 12); });
 test('a very small picture does not crash', () => assert.deepEqual(R.read(new Sheet(5, 4)).walls, []));
+// a catalogue page: a printed photograph of the house (sky, a shaded roof, clapboard siding with windows, a lawn) beside its plan
+function photoOf(s, X0, Y0, w, h) {
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const n = s.rnd(), u = x / w, v = y / h, roof = v > 0.22 && v < 0.42 && Math.abs(u - 0.5) < 0.1 + (v - 0.22) * 1.9, wall = v >= 0.42 && v < 0.75 && u > 0.12 && u < 0.88, win = wall && v > 0.5 && v < 0.66 && [0.25, 0.45, 0.65].some(c => u > c && u < c + 0.1);
+    let g = 205 + 25 * v + (n - 0.5) * 30; if (roof) g = 70 + (n - 0.5) * 80 + 20 * Math.sin(y * 0.9); if (wall) g = 150 + 50 * Math.sin(y * 0.7) + (n - 0.5) * 40; if (win) g = 45 + (n - 0.5) * 40; if (v >= 0.75) g = 95 + (n - 0.5) * 110 + 30 * Math.sin(x * 0.3 + y * 0.2);
+    s.dot(X0 + x, Y0 + y, [g, g, g * 0.97]);
+  }
+}
+test('a photograph of the house beside its plan gets no walls, and the plan is still read', () => {
+  const h = house('solid'), a = h.sheet, P = Math.round(a.height * 0.9), X = P + 60, s = new Sheet(a.width + X, a.height); for (let y = 0; y < a.height; y++) s.data.set(a.data.subarray(y * a.width * 4, (y + 1) * a.width * 4), (y * s.width + X) * 4);
+  photoOf(s, 20, Math.round(a.height * 0.05), P, P); const got = R.read(s), mv = p => [p[0] + X, p[1]];
+  assert.deepEqual(got.walls.filter(w => Math.min(w.a[0], w.b[0]) < P + 30).map(w => [w.a.map(Math.round), w.b.map(Math.round)]), []);
+  check(got, h.truth.map(t => ({ ...t, a: mv(t.a), b: mv(t.b) })), a.width);
+  const p = new Sheet(P, P); photoOf(p, 0, 0, P, P); assert.deepEqual(R.read(p).walls, []);
+});
 // the sheet lying on a table, turned and seen at an angle
 function onTable(sheet, pts, W, H, col) {
   const o = new Sheet(W, H, col), Q = R.quad([[0, 0], [sheet.width, 0], [sheet.width, sheet.height], [0, sheet.height]], pts), inv = R.invert3(Q);
@@ -175,6 +194,11 @@ test('a tight crop with dark walls at the edge is not a table', () => { const h 
 // two houses side by side on one framed sheet
 function pair() { const a = house('solid').sheet, b = house('solid').sheet, s = new Sheet(a.width + b.width + 80, a.height + 80); for (const [p, X] of [[a, 40], [b, a.width + 40]]) for (let y = 0; y < p.height; y++) for (let x = 0; x < p.width; x++) { const j = (y * p.width + x) * 4; if (p.data[j] < 200) s.dot(X + x, y + 40, [p.data[j], p.data[j + 1], p.data[j + 2]]); } const W = s.width, H = s.height; for (const l of [[8, 8, W - 8, 8], [8, H - 8, W - 8, H - 8], [8, 8, 8, H - 8], [W - 8, 8, W - 8, H - 8]]) s.line(...l, 3); return s; }
 test('a sheet with two plans is seen as two drawings, one plan as one', () => { const s = pair(), D = R.drawings(R.inkOf(s), s.width, s.height); assert.equal(D.length, 2); assert.ok(D[0].x1 <= D[1].x0 + 2); for (const k of ['solid', 'double', 'blue', 'sketch']) { const h = house(k).sheet; assert.deepEqual(R.drawings(R.inkOf(h), h.width, h.height), [], k); } });
+test('read as one sheet, two plans side by side keep their walls apart: none runs on across the paper between them', () => {
+  const s = pair(), h = house('solid'), a = h.sheet, got = R.read(s), mid = a.width + 40, mv = dx => t => ({ ...t, a: [t.a[0] + dx, t.a[1] + 40], b: [t.b[0] + dx, t.b[1] + 40] });
+  assert.deepEqual(got.walls.filter(w => Math.min(w.a[0], w.b[0]) < mid - 5 && Math.max(w.a[0], w.b[0]) > mid + 5).map(w => [w.a.map(Math.round), w.b.map(Math.round)]), []);
+  check(got, [...h.truth.map(mv(40)), ...h.truth.map(mv(mid))], a.width, { extra: 4 });
+});
 test('titles say which drawings are floors and in what order', () => { const B = [{ x0: 0, y0: 0, x1: 400, y1: 300 }, { x0: 500, y0: 0, x1: 900, y1: 300 }, { x0: 0, y0: 500, x1: 400, y1: 800 }], w = (text, x, y) => ({ text, x0: x, y0: y, x1: x + 60, y1: y + 14 }), t = R.titles(B, [w('SECOND', 100, 320), w('FLOOR', 170, 320), w('PLAN', 240, 320), w('FIRST', 600, 320), w('FLOOR', 670, 320), w('PLAN', 740, 320), w('FRONT', 100, 820), w('ELEVATION', 180, 820)], 1000); assert.deepEqual(t.map(q => q.level), [2, 1, null]); });
 test('a side view is told from a floor plan by its heights', () => { const w = (v, y) => ({ text: v, x0: 10, x1: 60, y0: y, y1: y + 12 }); assert.ok(R.sideView([w('32,650', 100), w('30,000', 285), w('27,600', 455), w('25,500', 600), w('22,500', 810), w('19,500', 1020), w('16,500', 1230)])); assert.ok(!R.sideView([w('3,300', 50), w('3,300', 120), w('4,300', 190), w('4,000', 260), w('4,000', 330), w('4,300', 400), w('3,300', 470), w('29,800', 260)])); });
 // windows as many house plans draw them: faint glass lines in the wall and a thin sill, turned in at its ends, just outside
@@ -234,4 +258,13 @@ test('a coloured frame across a rendered gap outweighs an adjacent quarter circl
   for (const y of [764, 770, 776]) sheet.line(570, y, 650, y, 2, [55, 70, 200]);
   const bottom = R.read(sheet).walls.find(w => Math.abs(w.a[1] - 770) < 4 && Math.abs(w.b[1] - 770) < 4);
   assert.deepEqual(bottom.ops.map(o => o.k), ['w']);
+});
+
+test('pinholes in scanned wall ink preserve walls and openings', () => {
+  const { sheet, truth } = house('solid');
+  for (let y = 0; y < sheet.height; y += 7) for (let x = 0; x < sheet.width; x += 9)
+    sheet.dot(x, y, [250, 250, 248]);
+  const got = R.read(sheet);
+  check(got, truth, sheet.width);
+  checkOps(got, truth, sheet.width);
 });
