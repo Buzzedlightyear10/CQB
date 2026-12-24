@@ -302,3 +302,12 @@ test('the elevation beside a plan drawn with a two-pixel pen gives no doors, and
   const doors = got.walls.flatMap(w => w.ops.filter(o => o.k === 'd').map(o => { const L = len(w), t = (o.s + o.e) / 2 / L; return [w.a[0] + (w.b[0] - w.a[0]) * t, w.a[1] + (w.b[1] - w.a[1]) * t]; })).filter(inside);
   assert.deepEqual(doors.map(p => p.map(Math.round)), []); check({ walls: got.walls.filter(w => !inside(w.a) && !inside(w.b)) }, h.truth, h.sheet.width); checkOps({ walls: got.walls.filter(w => !inside(w.a) && !inside(w.b)) }, h.truth, h.sheet.width);
 });
+
+test('aligned wall fragments survive repeated larger scan defects', () => {
+  const { sheet, truth } = house('solid');
+  for (let y = 0; y < sheet.height; y += 16) for (let x = 0; x < sheet.width; x += 18)
+    for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) sheet.dot(x + i, y + j, [250, 250, 248]);
+  const got = R.read(sheet);
+  check(got, truth, sheet.width);
+  checkOps(got, truth, sheet.width);
+});
