@@ -395,7 +395,7 @@
     const solidOn = (s, p, e) => { const u = dirOf(s); let n = 0; for (let d = Math.max(0, p); d <= e; d++) { const x = Math.round(s.a[0] + u[0] * d), y = Math.round(s.a[1] + u[1] * d); if (x >= 0 && y >= 0 && x < W && y < H && wallPix[y * W + x]) n++; } return n; }, slant = s => Math.min(angDiff(angOf(s), ax), angDiff(angOf(s), ax + 90)) > 3;
     // Openings are found twice on a printed plan: its clearest doors show how well it draws them, and anything far short of that
     // (stair treads, a worktop corner, a shower tray) was never a door.
-    const first = S.map(s => ({ a: s.a.slice(), b: s.b.slice() })); let good = 0, clean = false, Q = [], leafless = 0, swings = false, reran = false; const again = () => { if (line || reran) return false; let go = false; if (Q.length >= 4) { const q = Q.slice().sort((a, b) => b - a), m = q[q.length >> 2]; good = m - 0.14; clean = m > 0.93 && q[q.length - 1] >= good; go = m > 0.93 && q[q.length - 1] < good; }
+    const first = S.map(s => ({ a: s.a.slice(), b: s.b.slice() })); let good = 0, clean = false, Q = [], leafless = 0, swings = false, reran = false; const again = () => { if (line || reran) return false; let go = false; if (Q.length >= 4) { const q = Q.slice().sort((a, b) => b - a), m = q[q.length >> 2]; good = m - (wm.style === 'solid' && m >= 0.96 ? 0.03 : 0.14); clean = m > 0.93 && q[q.length - 1] >= good; go = m > 0.93 && q[q.length - 1] < good; }
       if (leafless && Q.filter(q => q >= 0.9).length >= 3) { swings = true; go = true; } /* the drawing shows its doors' swings clearly: a lone line across a gap is glass there */ if (go) { reran = true; clean = false; } return go; };
     let ops, leafs; const limG = size * 0.13, limE = size * 0.3;
     for (;;) {
@@ -508,6 +508,25 @@
         for (const t of J) for (const v of J) { if (!((at(s.a, t) && at(s.b, v)) || (at(s.b, t) && at(s.a, v)))) continue; if (t === v) { best = best || { t, v, d: L }; continue; } /* lying within one wall's thickness */ if (angDiff(angOf(t), angOf(v)) < 30) continue; const x = cross(t, v), d = x && hyp(x[0] - (s.a[0] + s.b[0]) / 2, x[1] - (s.a[1] + s.b[1]) / 2); if (x && d < L + R0 && (!best || !best.x || d < best.d)) best = { t, v, x, d }; }
         if (!best) continue; if (best.x) for (const t of [best.t, best.v]) { const k = pos(best.x, t), e = k < 0 ? 'a' : k > segLen(t) ? 'b' : null; /* only ever lengthened: a wall that runs on past the corner meets another wall there */ if (!e || hyp(t[e][0] - best.x[0], t[e][1] - best.x[1]) >= L + R0) continue; t[e] = best.x.slice(); if (e === 'a') ops.set(t, (ops.get(t) || []).map(o => ({ ...o, s: o.s - k, e: o.e - k }))); } // openings are measured from the wall's start
         S.splice(S.indexOf(s), 1); ops.delete(s); go = true; break; } } }
+    // A bright wall edge on a reverse print can look like a leaf against
+    // a nearby curve. Check the middle of the passage, avoiding thresholds
+    // on its outer faces and ignoring the jambs at either end.
+    if (ink.dark && !line) for (const s of S) {
+      const [ux, uy] = dirOf(s);
+      ops.set(s, (ops.get(s) || []).filter(o => {
+        if (o.k !== 'd') return true;
+        for (let v = -1; v <= 1; v++) {
+          let hits = 0;
+          for (let k = 0; k < 20; k++) {
+            const t = o.s + (o.e - o.s) * (0.12 + k * 0.04);
+            const x = Math.round(s.a[0] + ux * t - uy * v), y = Math.round(s.a[1] + uy * t + ux * v);
+            if (ink[y * W + x]) hits++;
+          }
+          if (hits >= 18) return false;
+        }
+        return true;
+      }));
+    }
     S = tidy(S, ops, { size, th, line, R0, W, H });
     // On shaded plans isolate dark furniture outlines from the floor finish.
     if (wallShade) {
@@ -674,7 +693,8 @@
       for (let b = Math.max(1, b0 | 0); b < b1; b++) for (let a = Math.max(0, a0 | 0); a < a1;) { if (!at(a, b)) { a++; continue; } let e = a, gap = 0, z = a; while (e < a1 && gap <= 2) { if (at(e, b)) { z = e; gap = 0; } else gap++; e++; } if (z - a > lo && z - a < hi) { const p = L.find(q => q.b1 >= b - 2 && Math.abs(q.a - a) < ppm * 0.15 && Math.abs(q.z - z) < ppm * 0.15); if (p) p.b1 = b; else L.push({ a, z, b0: b, b1: b }); } a = e; }
       const T = L.filter(t => t.b1 - t.b0 < ppm * 0.12).map(t => ({ ...t, b: (t.b0 + t.b1) / 2 })), used = new Set();
       for (const s of T) { if (used.has(s)) continue; const run = [s]; let step = 0; for (const t of T) { const q = run[run.length - 1], g = t.b - q.b; if (g < ppm * 0.15 || g > ppm * 0.42 || Math.abs(t.a - s.a) > ppm * 0.2 || Math.abs(t.z - s.z) > ppm * 0.2) continue; if (step && Math.abs(g - step) > step * 0.3) continue; step = step ? (step * (run.length - 1) + g) / run.length : g; run.push(t); }
-        if (run.length < 6) continue; run.forEach(t => used.add(t)); const p = Math.min(...run.map(t => t.a)), q = Math.max(...run.map(t => t.z)), r = run[0].b, e = run[run.length - 1].b; out.push(o ? { x: r, y: p, w: e - r, h: q - p, long: 1 } : { x: p, y: r, w: q - p, h: e - r, long: 0 }); } }
+        // Short flights with a landing can have only five visible nosings.
+        if (run.length < 5 || (run.length === 5 && (step < ppm * 0.23 || step > ppm * 0.36))) continue; run.forEach(t => used.add(t)); const p = Math.min(...run.map(t => t.a)), q = Math.max(...run.map(t => t.z)), r = run[0].b, e = run[run.length - 1].b; out.push(o ? { x: r, y: p, w: e - r, h: q - p, long: 1 } : { x: p, y: r, w: q - p, h: e - r, long: 0 }); } }
     const A = q => q.w * q.h; out.sort((p, q) => A(q) - A(p)); return out.filter((q, i) => !out.slice(0, i).some(p => Math.min(p.x + p.w, q.x + q.w) > Math.max(p.x, q.x) && Math.min(p.y + p.h, q.y + q.h) > Math.max(p.y, q.y))).slice(0, 6).map(q => {
       let up = q.long ? 'e' : 'n', dn = false, bd = ppm * 1.6; for (const w of words) { const u = /^\W*up\W*$/i.test(w.text), d = /^\W*(dn|down)\W*$/i.test(w.text); if (!u && !d) continue; const cx = (w.x0 + w.x1) / 2, cy = (w.y0 + w.y1) / 2, gap = hyp(Math.max(q.x - cx, cx - q.x - q.w, 0), Math.max(q.y - cy, cy - q.y - q.h, 0)); if (gap > bd) continue; bd = gap; dn = d; const start = q.long ? cx < q.x + q.w / 2 : cy < q.y + q.h / 2; up = q.long ? (start === u ? 'e' : 'w') : (start === u ? 's' : 'n'); }
       return { x: Math.round(q.x), y: Math.round(q.y), w: Math.round(q.w), h: Math.round(q.h), up, dn }; });
@@ -682,7 +702,7 @@
 
   // Baths, toilets and basins: closed ovals and round-cornered tubs of the right size against a wall. A toilet points away from its
   // wall, a basin lies along it. One alone could be a chair, so it takes two near each other, or a room labelled as a bathroom.
-  function fixtures({ walls, ink, ppm, width: W, height: H, words = [] }) {
+  function fixtures({ walls, ink, stairs = [], ppm, width: W, height: H, words = [] }) {
     if (!walls.length || !(ppm > 24) || !ink) return []; const { lab, list } = parts(ink.pale || ink, W, H, 0), C = [];
     for (const p of list) { if (!p) continue; const w = p.w / ppm, h = p.h / ppm, lo = Math.min(w, h), hi = Math.max(w, h), fill = p.n / (p.w * p.h); if (lo < 0.19 || hi > 2 || lo > 1 || fill < 0.68 || fill > 0.955 || p.x0 < 2 || p.y0 < 2) continue;
       const e = Math.max(1, Math.round(Math.min(p.w, p.h) * 0.09)), has = (x, y) => lab[y * W + x] === p.id, corner = [[p.x0, p.y0, 1, 1], [p.x1, p.y0, -1, 1], [p.x0, p.y1, 1, -1], [p.x1, p.y1, -1, -1]].filter(([x, y, a, b]) => !has(x + a * (e - 1), y + b * (e - 1))).length, holes = (() => { let n = 0; const X = p.x0 + (p.w >> 1), Y = p.y0 + (p.h >> 1); for (let k = 0.2; k <= 0.8; k += 0.1) { if (!has(p.x0 + Math.round(p.w * k), Y)) n++; if (!has(X, p.y0 + Math.round(p.h * k))) n++; } return n; })();
@@ -693,8 +713,15 @@
     const mid = q => [q.p.x0 + q.p.w / 2, q.p.y0 + q.p.h / 2], bath = words.filter(w => /bath|toilet|\bwc\b|w\.c|wash|ensuite|en-suite|powder/i.test(w.text)).map(w => [(w.x0 + w.x1) / 2, (w.y0 + w.y1) / 2]), far = (a, b) => hyp(a[0] - b[0], a[1] - b[1]) / ppm;
     // a bath drawn with two outlines is one bath
     const one = C.filter(q => !C.some(o => o !== q && o.kind === q.kind && far(mid(o), mid(q)) < 0.25 && (o.p.w * o.p.h > q.p.w * q.p.h || (o.p.w * o.p.h === q.p.w * q.p.h && o.p.id < q.p.id))));
-    const ok = one.filter(q => bath.some(b => far(b, mid(q)) < 2.6) || one.some(o => o !== q && o.kind !== q.kind && far(mid(o), mid(q)) < 2.6)), sure = one.filter(q => ok.includes(q) || (q.kind === 'basin' && ok.some(o => far(mid(o), mid(q)) < 3)));
-    return sure.map(q => { const m = ppm * 0.04; let { x0, y0, x1, y1 } = q.p; if (q.kind === 'bath') { x0 -= m; y0 -= m; x1 += m; y1 += m; } else { const g = Math.max(0, (q.d - (q.near === 'n' || q.near === 's' ? q.p.h : q.p.w) / ppm / 2 - 0.08)) * ppm, wide = q.kind === 'toilet' ? 0.4 : 0.5, v = q.near === 'n' || q.near === 's', grow = Math.max(0, (wide * ppm - (v ? q.p.w : q.p.h)) / 2); if (v) { x0 -= grow; x1 += grow; } else { y0 -= grow; y1 += grow; } if (q.near === 'n') y0 -= g; if (q.near === 's') y1 += g; if (q.near === 'w') x0 -= g; if (q.near === 'e') x1 += g; }
+    // Exclude stair annotations before looking for mutually supporting fixtures.
+    const candidates = one.filter(q => {
+      const [x, y] = mid(q);
+      return !stairs.some(s => x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h);
+    });
+    const ok = candidates.filter(q => bath.some(b => far(b, mid(q)) < 2.6) || candidates.some(o => o !== q && o.kind !== q.kind && far(mid(o), mid(q)) < 2.6)), sure = candidates.filter(q => ok.includes(q) || (q.kind === 'basin' && ok.some(o => far(mid(o), mid(q)) < 3)));
+    // The cistern at the back of a WC can look like a second, narrow basin.
+    return sure.filter(q => q.kind !== 'basin' || !sure.some(t =>
+      t.kind === 'toilet' && t.near === q.near && far(mid(q), mid(t)) < 0.4)).map(q => { const m = ppm * 0.04; let { x0, y0, x1, y1 } = q.p; if (q.kind === 'bath') { x0 -= m; y0 -= m; x1 += m; y1 += m; } else { const g = Math.max(0, (q.d - (q.near === 'n' || q.near === 's' ? q.p.h : q.p.w) / ppm / 2 - 0.08)) * ppm, wide = q.kind === 'toilet' ? 0.4 : 0.5, v = q.near === 'n' || q.near === 's', grow = Math.max(0, (wide * ppm - (v ? q.p.w : q.p.h)) / 2); if (v) { x0 -= grow; x1 += grow; } else { y0 -= grow; y1 += grow; } if (q.near === 'n') y0 -= g; if (q.near === 's') y1 += g; if (q.near === 'w') x0 -= g; if (q.near === 'e') x1 += g; }
       return { x: Math.round(x0), y: Math.round(y0), w: Math.round(x1 - x0), h: Math.round(y1 - y0), kind: q.kind, face: { n: 's', s: 'n', e: 'w', w: 'e' }[q.near] }; });
   }
   // with the fixtures put in, whatever else was read in their place goes; a worktop under a basin stays
@@ -726,7 +753,16 @@
     // the name of the room a piece stands in: the nearest label with no wall in between
     const names = words.map(w => ({ k: (/kitch|pantry|util/i.test(w.text) && 'kitchen') || (/bath|\bwc\b|w\.c|toilet|shower|\bwash/i.test(w.text) && 'bath') || (/bed\s?r|\bbed\b|master/i.test(w.text) && 'bed') || (/offic|study|meet|conf|class/i.test(w.text) && 'office') || (/living|lounge|family|dining|hall|sitting/i.test(w.text) && 'living'), c: [(w.x0 + w.x1) / 2, (w.y0 + w.y1) / 2] })).filter(n => n.k);
     const room = c => { let b = null, bd = 1e9; for (const n of names) { const d = hyp(n.c[0] - c[0], n.c[1] - c[1]); if (d < bd && !walls.some(w => { const s = (p, q, t) => (q[0] - p[0]) * (t[1] - p[1]) - (q[1] - p[1]) * (t[0] - p[0]); return s(w.a, w.b, c) * s(w.a, w.b, n.c) < 0 && s(c, n.c, w.a) * s(c, n.c, w.b) < 0; })) { bd = d; b = n.k; } } return b; };
-    const treads = q => { const o = q.w > q.h ? 1 : 0, L = lines[o].filter(l => o ? l[0] > q.x - 2 && l[0] < q.x + q.w + 2 && Math.min(l[2], q.y + q.h) - Math.max(l[1], q.y) > q.h * 0.55 : l[0] > q.y - 2 && l[0] < q.y + q.h + 2 && Math.min(l[2], q.x + q.w) - Math.max(l[1], q.x) > q.w * 0.55); if (L.length < 7) return false; if (!ink.rendered) return true;
+    const treads = q => { const o = q.w > q.h ? 1 : 0, L = lines[o].filter(l => o ? l[0] > q.x - 2 && l[0] < q.x + q.w + 2 && Math.min(l[2], q.y + q.h) - Math.max(l[1], q.y) > q.h * 0.55 : l[0] > q.y - 2 && l[0] < q.y + q.h + 2 && Math.min(l[2], q.x + q.w) - Math.max(l[1], q.x) > q.w * 0.55); if (ST.some(s => {
+        // A stair arrow may split a flight into a detected run and a short
+        // rectangular remainder. Check for continuing treads in that remainder.
+        const along = o ? [q.x, q.w, s.x, s.w] : [q.y, q.h, s.y, s.h];
+        const [a, b, c, d] = along;
+        const align = o ? Math.abs(q.y - s.y) : Math.abs(q.x - s.x);
+        return align < ppm * 0.3 && Math.max(a - c - d, c - a - b) < ppm * 0.6 &&
+          (L.length >= 3 || Math.min(b, d) > ppm && Math.abs(b - d) < ppm * 0.25);
+      })) return true;
+      if (L.length < 7) return false; if (!ink.rendered) return true;
       // A solid fill generates many parallel strokes too. Real treads
       // have spaces between them across the middle of the flight.
       let runs = 0, prev = false;
@@ -738,7 +774,7 @@
       }
       return runs >= 5;
     };
-    return pick.filter(q => !treads(q)).slice(0, 60).map(p => {
+    const pieces = pick.filter(q => !treads(q)).slice(0, 60).map(p => {
       const w = p.w / ppm, h = p.h / ppm, lo = Math.min(w, h), hi = Math.max(w, h), ww = p.ww;
       const long = w >= h ? ['n', 's'] : ['w', 'e'], short = w >= h ? ['w', 'e'] : ['n', 's'], back = long.find(k => ww[k]), OP = { n: 's', s: 'n', e: 'w', w: 'e' }; let kind = 'table', face = w >= h ? 's' : 'e';
       // Two dark pillows separated by light bedding identify the head
@@ -758,6 +794,36 @@
       if (kind === 'cupboard') kind = rm === 'kitchen' || rm === 'living' ? 'worktop' : rm === 'office' ? 'table' : rm === 'bath' ? 'box' : kind; if (rm === 'bath' || (rm === 'kitchen' && kind === 'sofa')) kind = rm === 'bath' ? 'box' : 'worktop'; if (rm === 'office' && kind === 'sofa') kind = 'table';
       return { x: Math.round(p.x), y: Math.round(p.y), w: Math.round(p.w), h: Math.round(p.h), kind, face };
     });
+    // In shaded drawings separate seat cushions can survive even when the
+    // outline merges with the wall. Require two matching seats and a third
+    // panel (often a patterned end cushion) along the same backing wall.
+    if (ink.rendered) {
+      const panels = parts(ink, W, H, 0).list.filter(p => p &&
+        Math.min(p.w, p.h) >= ppm * 0.21 && Math.max(p.w, p.h) <= ppm * 0.52);
+      const plain = p => p.n > p.w * p.h * 0.88;
+      for (const p of panels) {
+        if (!plain(p)) continue;
+        const horizontal = p.w > p.h, span = horizontal ? p.w : p.h;
+        if (span < ppm * 0.34 || span < 1.12 * Math.min(p.w, p.h)) continue;
+        const next = (a, sign) => panels.find(b => {
+          const dx = b.x0 - a.x0, dy = b.y0 - a.y0;
+          return Math.abs((horizontal ? dx : dy) * sign - span) < span * 0.24 &&
+            Math.abs(horizontal ? dy : dx) < span * 0.18 &&
+            Math.abs(b.w - p.w) + Math.abs(b.h - p.h) < span * 0.35;
+        });
+        const q = next(p, 1);
+        if (!q || !plain(q)) continue;
+        const end = next(q, 1) || next(p, -1);
+        if (!end) continue;
+        const row = [p, q, end], x = Math.min(...row.map(a => a.x0)), y = Math.min(...row.map(a => a.y0));
+        const w = Math.max(...row.map(a => a.x1)) - x, h = Math.max(...row.map(a => a.y1)) - y;
+        const sides = near(x, y, x + w, y + h);
+        const back = (horizontal ? ['n','s'] : ['w','e']).find(k => sides[k]);
+        if (!back || pieces.some(a => a.x < x+w && a.x+a.w > x && a.y < y+h && a.y+a.h > y)) continue;
+        pieces.push({ x, y, w, h, kind: 'sofa', face: { n:'s', s:'n', w:'e', e:'w' }[back] });
+      }
+    }
+    return pieces.filter(p => p.kind !== 'box' || Math.max(p.w, p.h) >= ppm * 0.65 || room([p.x + p.w / 2, p.y + p.h / 2]));
   }
 
   // In a sketch the furniture is drawn with the same line as the walls: small boxes without a door are pieces, not rooms.
