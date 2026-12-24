@@ -278,7 +278,7 @@ P2 = [
     "p": ["A body in the doorway blocks the team", "Drag him clear, along the wall", "Keep the room covered while you do it"],
     "s": {"loop": 7, "rooms": [ROOM],
           "actors": [actor(2, [[0, 290, 66, 25]], cone=150, spread=50), actor(3, [[0, 232, 196, 0]], cone=120, spread=40),
-                     actor(1, [[0, 212, 152, 0], [1.5, 212, 152, 0], [4, 214, 236, 0]], col="r"),
+                     actor(1, [[0, 212, 152, 270], [1.5, 212, 152, 270], [4, 214, 236, 270]], col="r", pose=[[0.4, 99, "lie"]]),
                      actor(4, [[0, 182, 120, 90], [1.5, 204, 140, 90], [4, 222, 220, 90]], down=[[0, 99]])],
           "caps": [[0, 1.5, "Number one hit in the doorway"], [1.5, 9, "Number four drags him along the wall, the others hold the room"]]},
     "n": "A casualty lying in a doorway blocks the team and draws fire into the funnel. As soon as the threat allows, drag him out of the doorway and along the wall to cover, by his equipment or his drag handle. The rest of the team keeps covering the room. One man moves the casualty. One man treats. Everyone else keeps their sectors. A team that crowds around a casualty is a team waiting to take a second one."},

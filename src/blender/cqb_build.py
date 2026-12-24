@@ -1221,6 +1221,34 @@ def pose_walker(C, A, s, base):
         A.ankles[i].rotation_euler = (Rl.transposed() @ Rf).to_euler('XYZ', A.ankles[i].rotation_euler)
 
 
+def lie_amount(a, t, fall=0.45):
+    """How far a person has gone down onto his back (0 standing, 1 lying), from the same pose key the 3D view reads:
+    "lie" for the whole clip, or [[from, to, "lie"], ...]."""
+    ps = a.get('pose')
+    if ps == 'lie': return 1.0
+    if not isinstance(ps, list): return 0.0
+    for q in ps:
+        if len(q) > 2 and q[2] == 'lie' and q[0] <= t < q[1]:
+            u = min(1.0, (t - q[0]) / fall); return u * u * (3 - 2 * u)
+    return 0.0
+
+
+def pose_lying(A, at, yaw, k):
+    """On his back, head where his back was facing, legs straight, as the 3D view's "lie" pose: a casualty being dragged
+    head first. k eases him down from standing (falling backwards about his feet)."""
+    R = Matrix.Rotation(yaw, 3, 'Z') @ Matrix.Rotation(-math.pi / 2 * k, 3, 'Y')
+    shift = Matrix.Rotation(yaw, 3, 'Z') @ Vector((0.9 * k, 0, 0.15 * k))   # body centred on his mark, back on the floor
+    A.root.location = Vector(at) + shift; A.root.rotation_euler = R.to_euler('XYZ')
+    A.bob.location = (0, 0, 0); A.bob.rotation_euler = (0, 0, 0)
+    A.upper.location = (0, 0, UPPER_Z); A.upper.rotation_euler = (0, 0, 0)
+    A.head.rotation_euler = (0, -0.25 * k, 0)
+    if hasattr(A, 'arms') and A.kind in ('o', 'h'): A.arms.rotation_euler = (0, 0.9 * k, 0)
+    for (hip, knee), ank in zip(A.legs, A.ankles):
+        hip.rotation_euler = (0, 0, 0); knee.rotation_euler = (0, 0, 0); ank.rotation_euler = (0, 0, 0)
+    if A.arm_swing:
+        for s in A.arm_swing: s.rotation_euler = (0, 0, 0)
+
+
 def precompute_gait(C, A):
     """Cumulative distance and smoothed speed on a fine time grid."""
     n = int(C.L / GDT) + 2; cum = [0.0]; spd = [0.0]; prev = actor_xy(C, A.a, 0); sp = 0.0; tau = 0.084
@@ -1277,7 +1305,10 @@ def cqb_pose(scene, depsgraph=None):
             A.ring.scale = (s, s, 1) if on else (1e-4,) * 3
         if A.marker: A.marker.rotation_euler = (0, 0, t * 1.8); A.marker.location.z = (2.2 if A.kind == 'h' else 2.1) + 0.05 * math.sin(t * 3)
         if hasattr(A, 'arms') and A.kind in ('o', 'h'): A.arms.rotation_euler = (0, 0.55 if within(t, a.get('down')) else 0.0, 0)
-        if getattr(A, 'mo', None):
+        lie = lie_amount(a, t)
+        if lie and A.kind in ('o', 'h', 'c'):
+            pose_lying(A, (px, py, pz), -math.radians(ang), lie)
+        elif getattr(A, 'mo', None):
             ms = mo_at(A, t)
             pose_walker(C, A, ms, 0.0 if C.isM3 or ms[MO['y']] else (a.get('lv') or 0) * FLOOR_H)
         # old walk: gait from distance travelled, precomputed so subframes are consistent (dogs, or people without Node)
