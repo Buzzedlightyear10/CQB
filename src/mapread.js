@@ -266,8 +266,15 @@
     const good = q => q.L > size * 0.9 && q.w > (ix1 - ix0) * 0.3 && q.h > (iy1 - iy0) * 0.3 && q.th > 0;
     // solid walls: clearly thicker than the pen lines
     const cut = Math.max(4, tw * 2.2 + 1) / 2, solid = tw < size * 0.012 && fatten(ink, cut); if (solid) { const q = worth(solid); if (good(q)) {
-      // thinner walls joined to those: inner walls on a soft blueprint are hardly thicker than its pen lines, but they run into the outer walls
-      const thin = fatten(ink, Math.max(4, tw * 1.6 + 1) / 2), added = new Uint8Array(ink.length); if (thin) { const { lab, list } = parts(thin, W, H), on = new Uint8Array(list.length); for (let i = 0; i < thin.length; i++) if (solid[i] && thin[i]) on[lab[i]] = 1; for (let i = 0; i < thin.length; i++) if (thin[i] && on[lab[i]] && !solid[i]) { solid[i] = 1; added[i] = 1; } }
+      // thinner walls joined to those: inner walls on a soft blueprint are hardly thicker than its pen lines, but they run into the outer walls.
+      // Where the finest pen is two pixels or more, a stroke twice its width is wall weight; a one-pixel pen blurs to three, so there a wall needs five.
+      const tc = Math.max(4, tw * 1.6 + 1) / 2, thin = fatten(ink, tw >= 2 ? Math.min(tc, tw - 0.1) : tc), added = new Uint8Array(ink.length); if (thin) {
+        // joined to the walls, or to a piece that is, across a hairline: a hollow wall's two faces leave a pale seam where walls meet
+        const J = Math.max(2, Math.round(tw * 1.5)), near = dist(thin, W, H, 1), { lab, list } = parts(thin.map((v, i) => near[i] <= J ? 1 : 0), W, H), on = new Uint8Array(list.length); for (let i = 0; i < thin.length; i++) if (solid[i] && thin[i]) on[lab[i]] = 1;
+        // A thinner stretch on a wall's own line, between two pieces of it and wider than a junction, is a window or a doorway drawn in that wall: it
+        // stays open.
+        const D = Math.round(size * 0.1), gz = new Uint8Array(ink.length); for (let o = 0; o < 2; o++) { const A = o ? H : W, B = o ? W : H, at = (a, b) => o ? a * W + b : b * W + a; for (let b = 0; b < B; b++) { let last = -1; for (let a = 0; a < A;) { if (!solid[at(a, b)]) { a++; continue; } let e = a; while (e < A && solid[at(e, b)]) e++; if (e - a >= q.th * 2) { if (last >= 0 && a - last >= q.th * 2 && a - last <= D) for (let k = last; k < a; k++) gz[at(k, b)] = 1; last = e; } a = e; } } }
+        for (let i = 0; i < thin.length; i++) if (thin[i] && on[lab[i]] && !solid[i] && !gz[i]) { solid[i] = 1; added[i] = 1; } }
       return { mask: solid, th: q.th, style: 'solid', tw, thin: added }; } }
     // walls drawn as two lines: find the usual spacing between long parallel lines and fill between them
     const runs = min => { const L = [new Uint8Array(ink.length), new Uint8Array(ink.length)]; for (let o = 0; o < 2; o++) { const A = o ? H : W, B = o ? W : H, at = (a, b) => o ? a * W + b : b * W + a; for (let b = 0; b < B; b++) for (let a = 0; a < A;) { if (!ink[at(a, b)]) { a++; continue; } let e = a; while (e < A && ink[at(e, b)]) e++; if (e - a >= min) for (let k = a; k < e; k++) L[o][at(k, b)] = 1; a = e; } } return L; }, long = runs(size * 0.035);

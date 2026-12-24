@@ -268,3 +268,20 @@ test('pinholes in scanned wall ink preserve walls and openings', () => {
   check(got, truth, sheet.width);
   checkOps(got, truth, sheet.width);
 });
+
+// A blueprint drawn with a two-pixel pen, as a small sheet is once blown up: thick outer walls, inner walls only twice the pen's width
+// that stop a hair short of the walls they meet, door swings in the same pen, and windows in the outer walls whose glass line is as heavy as
+// an inner wall. Drawn half a pixel off the grid, so a two-pixel line covers two pixels.
+function penBlueprint() {
+  const K = 60, M = 120.5, ink = [235, 240, 250], s = new Sheet(HOUSE.w * K + M * 2, HOUSE.h * K + M * 2, [30, 70, 150]), X = p => [M + p[0] * K, M + p[1] * K], truth = [];
+  const rim = q => q.a[0] === q.b[0] ? q.a[0] === 0 || q.a[0] === HOUSE.w : q.a[1] === 0 || q.a[1] === HOUSE.h, onRim = p => HOUSE.walls.some(q => rim(q) && (q.a[0] === q.b[0] ? p[0] === q.a[0] : p[1] === q.a[1]));
+  for (const q of HOUSE.walls) {
+    const a = X(q.a), b = X(q.b), L = Math.hypot(b[0] - a[0], b[1] - a[1]), u = [(b[0] - a[0]) / L, (b[1] - a[1]) / L], n = [-u[1], u[0]], at = (d, o = 0) => [a[0] + u[0] * d + n[0] * o, a[1] + u[1] * d + n[1] * o], R = rim(q), t = R ? 14 : 4;
+    const lo = R ? -t / 2 : onRim(q.a) ? 8 : 3, hi = R ? L + t / 2 : L - (onRim(q.b) ? 8 : 3), ops = q.ops.map(([p, e, k, hinge = 0, side = 1]) => ({ s: p * K, e: e * K, k, hinge, side }));
+    let cur = lo; for (const o of [...ops, { s: hi, e: hi }]) { if (o.s - cur > 1) s.line(...at(cur), ...at(o.s), t, ink); cur = o.e; }
+    for (const o of ops) { const g = o.e - o.s; if (o.k === 'w') for (const [f, w] of [[-5, 2], [0, 4], [5, 2]]) s.line(...at(o.s, f), ...at(o.e, f), w, ink); else { const c = at(o.hinge ? o.e : o.s), tip = [c[0] + n[0] * o.side * g, c[1] + n[1] * o.side * g], other = at(o.hinge ? o.s : o.e), a0 = Math.atan2(other[1] - c[1], other[0] - c[0]); let a1 = Math.atan2(tip[1] - c[1], tip[0] - c[0]); while (a1 - a0 > Math.PI) a1 -= 2 * Math.PI; while (a1 - a0 < -Math.PI) a1 += 2 * Math.PI; s.line(...c, ...tip, 2, ink); s.arc(c[0], c[1], g, a0, a1, 2, ink); } }
+    truth.push({ a, b, ops: ops.map(o => ({ s: o.s, e: o.e, k: o.k })) });
+  }
+  return { sheet: s, truth };
+}
+test('inner walls twice as heavy as a two-pixel pen are walls, and the outer walls keep their windows', () => { const h = penBlueprint(), got = R.read(h.sheet); check(got, h.truth, h.sheet.width); checkOps(got, h.truth, h.sheet.width); });
