@@ -6539,6 +6539,36 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     return S.filter(s => segLen(s) > 2);
   }
 
+  // ---------- photographs on the sheet ----------
+  // A catalogue page prints a photo of the house beside its plan. Ink can't fill a broad stretch of a drawing (a dark area that
+  // wide counts as paper), but a photo's grain and shading do: wherever squares mostly covered in faint or dark ink cluster,
+  // clear the ink, a little round the edge too. Walls, hatching and lettering never pack that tightly over that much paper.
+  // Returns the share of the picture cleared.
+  function unphoto(ink, W, H) {
+    const t = Math.max(8, Math.round(Math.max(W, H) / 40)), tw = Math.ceil(W / t), th = Math.ceil(H / t), d = new Float32Array(tw * th), k = new Float32Array(tw * th), pale = ink.pale || ink;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = ((y / t) | 0) * tw + ((x / t) | 0); k[i]++; if (pale[y * W + x]) d[i]++; }
+    for (let i = 0; i < d.length; i++) d[i] /= k[i] || 1;
+    const at = (x, y) => x >= 0 && y >= 0 && x < tw && y < th ? d[y * tw + x] : 0, core = new Uint8Array(tw * th);
+    for (let y = 0; y < th; y++) for (let x = 0; x < tw; x++) if (at(x, y) > 0.5 && at(x - 1, y) > 0.5 && at(x + 1, y) > 0.5 && at(x, y - 1) > 0.5 && at(x, y + 1) > 0.5) core[y * tw + x] = 1;
+    const { lab, list } = parts(core, tw, th), off = new Uint8Array(tw * th); let any = false;
+    for (let i = 0; i < core.length; i++) if (core[i] && list[lab[i]].n >= 8) { off[i] = 1; any = true; } if (!any) return 0;
+    for (let r = 0; r < 3; r++) { const o = off.slice(); for (let y = 0; y < th; y++) for (let x = 0; x < tw; x++) if (!o[y * tw + x] && at(x, y) > (r ? 0.2 : 0) && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => x + a >= 0 && y + b >= 0 && x + a < tw && y + b < th && o[(y + b) * tw + x + a])) off[y * tw + x] = 1; }
+    // a photo is a rectangle: its sky and pale walls go with it, though too faint to count above
+    const P = parts(off, tw, th), gone = new Uint8Array(tw * th); let n = 0;
+    for (const p of P.list) if (p) for (let y = Math.max(0, p.y0 - 1); y <= Math.min(th - 1, p.y1 + 1); y++) for (let x = Math.max(0, p.x0 - 1); x <= Math.min(tw - 1, p.x1 + 1); x++) gone[y * tw + x] = 1;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (gone[((y / t) | 0) * tw + ((x / t) | 0)]) { const i = y * W + x; ink[i] = 0; if (ink.pale) ink.pale[i] = 0; n++; }
+    return n / (W * H);
+  }
+
+  // A scan of a book or a loose sheet shows the scanner round the page: a dark band along the picture's edge, touching it, that
+  // reaches nowhere inward. It is not a wall, and on a faint drawing it would outweigh the walls.
+  function unedge(ink, W, H) {
+    const size = Math.max(W, H), z = size * 0.03, { lab, list } = parts(ink, W, H), near = new Float32Array(list.length), touch = new Float32Array(list.length);
+    for (let i = 0; i < ink.length; i++) if (ink[i]) { const x = i % W, y = (i / W) | 0, d = Math.min(x, y, W - 1 - x, H - 1 - y); if (d <= z) near[lab[i]]++; if (d === 0) touch[lab[i]]++; }
+    const off = list.map(p => p && Math.max(p.w, p.h) > size * 0.3 && near[p.id] >= p.n * 0.95 && touch[p.id] >= Math.max(p.w, p.h) * 0.2);
+    for (let i = 0; i < ink.length; i++) if (ink[i] && off[lab[i]]) { ink[i] = 0; if (ink.pale) ink.pale[i] = 0; }
+  }
+
   // ---------- which marks are walls ----------
   const DIM = 1400;
   // the ink without its lettering: bold labels are as thick as walls and would be taken for them
@@ -6701,7 +6731,7 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
   // words: lettering already recognised on the drawing, so none of it is taken for wall
   function read(img, { words = [] } = {}) {
     const W = img.width, H = img.height, none = { walls: [], th: 0, style: 'none', axis: 0 }; if (W < 40 || H < 40) return none;
-    const ink = inkOf(img), size = Math.max(W, H); let cnt = 0; for (const v of ink) cnt += v; if (cnt < size * 0.3 || cnt > W * H * 0.6) return none;
+    const ink = inkOf(img), size = Math.max(W, H); if (unphoto(ink, W, H) > 0.45) return none; /* a photograph, not a drawing */ unedge(ink, W, H); let cnt = 0; for (const v of ink) cnt += v; if (cnt < size * 0.3 || cnt > W * H * 0.6) return none;
     const pen = unlettered(ink, W, H), wi = wallInk(img, ink, W, H), wallShade = wi.shade || 0, wm = wallMask(unlettered(wi, W, H), W, H, pen), line = wm.style === 'line', mask = wm.mask; let th = Math.max(2, wm.th);
     // lettering and other small marks
     if (!line) unword(mask, words, W, H, th);
@@ -6712,6 +6742,20 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
       const { lab, list } = parts(shut, W, H, 0), fill = new Uint8Array(list.length), area = p => p.n, nar = Math.max(6, size * 0.028);
       for (const p of list) if (p) { const s = Math.min(p.w, p.h), l = Math.max(p.w, p.h); if (s <= nar && l <= size * 0.28) { fill[p.id] = 1; if (l >= s * 2 && l > size * 0.022 && area(p) > s * l * 0.35) marks.push({ x0: p.x0 - hr, y0: p.y0 - hr, x1: p.x1 + hr, y1: p.y1 + hr }); } }
       const hole = new Uint8Array(mask.length); let any = 0; for (let i = 0; i < mask.length; i++) if (fill[lab[i]]) { hole[i] = 1; any = 1; } if (any) { const hd = dist(hole, W, H, 1); for (let i = 0; i < mask.length; i++) if (hd[i] <= hr + 1) mask[i] = 1; }
+    }
+    // Pinholes in scanned solid ink make thinning trace a loop around every speck.
+    // Seal only enclosed defects smaller than the pen, leaving the symbol ink intact.
+    if (wm.style === 'solid') {
+      const { lab, list } = parts(mask, W, H, 0), fill = new Uint8Array(list.length);
+      for (const p of list) if (p && p.x0 && p.y0 && p.x1 < W - 1 && p.y1 < H - 1 &&
+        Math.max(p.w, p.h) <= Math.min(wm.tw, th / 3)) fill[p.id] = 1;
+      // Isolated voids may be intentional. Require repeated defects along the walls.
+      let area = 0, holes = 0;
+      for (const v of mask) area += v;
+      for (const v of fill) holes += v;
+      if (holes * 2 * th * th > area) {
+        for (let i = 0; i < mask.length; i++) if (fill[lab[i]]) mask[i] = 1;
+      }
     }
     const wallPix = mask.slice(), ch = chains(thin(mask, W, H), W).flatMap(c => line ? corners(c, Math.max(5, Math.round(size * 0.008))) : [c]), eps = line ? Math.max(2.5, size * 0.0065) : Math.max(1.8, th * 0.3), trim = Math.round(th);
     let S = []; const arcs = [];
@@ -6873,6 +6917,25 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
         return true;
       }));
     }
+    // Drawings side by side on one sheet: a wall never runs on across the paper between them. An opening that spans the gutter
+    // between two drawings, with its two ends in different ones, is that paper: the wall stops either side of it.
+    const clear = (s, t, R) => { const u = dirOf(s), c = [s.a[0] + u[0] * t, s.a[1] + u[1] * t]; for (const g of [1, -1]) for (let d = th + 2; d < R; d++) { const x = Math.round(c[0] - u[1] * d * g), y = Math.round(c[1] + u[0] * d * g); if (x < 0 || y < 0 || x >= W || y >= H) break; if (pen[y * W + x]) return false; } return true; };
+    if (S.some(s => (ops.get(s) || []).some(o => { for (let t = o.s; t <= o.e; t += 2) if (clear(s, t, size * 0.08)) return true; return false; }))) { const D = drawings(ink, W, H, pen).map(q => q.in); if (D.length >= 2) {
+      const box = p => D.findIndex(q => p[0] >= q.x0 && p[0] <= q.x1 && p[1] >= q.y0 && p[1] <= q.y1), T = [];
+      for (const s of S) {
+        const O = (ops.get(s) || []).slice().sort((p, q) => p.s - q.s), u = dirOf(s), at = t => [s.a[0] + u[0] * t, s.a[1] + u[1] * t];
+        // the paper between them: any line across the wall there, from end to end of the two drawings, meets no ink
+        const gut = O.find(o => { const i = box(at(o.s)), j = box(at(o.e)); if (i < 0 || j < 0 || i === j) return false; const out = []; for (let t = o.s; t <= o.e; t += 1) if (box(at(t)) < 0) out.push(t); if (!out.length) return false;
+          const v = Math.abs(u[0]) > Math.abs(u[1]), lo = Math.min(D[i][v ? 'y0' : 'x0'], D[j][v ? 'y0' : 'x0']), hi = Math.max(D[i][v ? 'y1' : 'x1'], D[j][v ? 'y1' : 'x1']);
+          return out.every(t => { const c = at(t); let n = 0; for (let k = Math.round(lo); k <= hi; k++) { const x = v ? Math.round(c[0]) : k, y = v ? k : Math.round(c[1]); if (x >= 0 && y >= 0 && x < W && y < H && pen[y * W + x]) n++; } return n <= (hi - lo) * 0.01 + 3; }); });
+        if (!gut) { T.push(s); continue; }
+        // each side ends at the drawing's own corner, where the opening may have begun a little short of it
+        const reach = Math.max(th * 3, 6), end = (t0, dir) => { let best = t0; for (const t of S) { if (t === s || angDiff(angOf(t), angOf(s)) < 60) continue; const X = cross(s, t); if (!X) continue; const k = pos(X, s), q = pos(X, t); if (q < -reach || q > segLen(t) + reach || (k - t0) * dir < 0 || Math.abs(k - t0) > reach) continue; if (Math.abs(k - t0) > Math.abs(best - t0) || best === t0) best = k; } return best; };
+        const A = { ...s, a: s.a, b: at(end(gut.s, 1)) }, B = { ...s, a: at(end(gut.e, -1)), b: s.b }; ops.delete(s);
+        ops.set(A, O.filter(o => o.e <= gut.s)); ops.set(B, O.filter(o => o.s >= gut.e).map(o => ({ ...o, s: o.s - gut.e, e: o.e - gut.e }))); T.push(A, B);
+      }
+      S = T.filter(s => segLen(s) >= 2);
+    } }
     S = tidy(S, ops, { size, th, line, R0, W, H });
     // Low resolution reverse prints can merge a sash with the wall during
     // thickening. Look back at the unfilled ink for a narrow dark channel
@@ -6953,8 +7016,8 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
 
   // ---------- a sheet with several drawings on it ----------
   // Boxes round each separate drawing: floor plans, elevations, sections. One drawing, or none that stand apart, gives an empty list.
-  function drawings(ink, W, H) {
-    const size = Math.max(W, H), m = unlettered(ink, W, H), { lab, list } = parts(m, W, H), frame = new Uint8Array(list.length); for (const p of list) if (p && p.w > W * 0.8 && p.h > H * 0.8 && p.n < p.w * p.h * 0.06) frame[p.id] = 1; for (let i = 0; i < m.length; i++) if (frame[lab[i]]) m[i] = 0;
+  function drawings(ink, W, H, pen) {
+    const size = Math.max(W, H), m = pen ? pen.slice() : unlettered(ink, W, H), { lab, list } = parts(m, W, H), frame = new Uint8Array(list.length); for (const p of list) if (p && p.w > W * 0.8 && p.h > H * 0.8 && p.n < p.w * p.h * 0.06) frame[p.id] = 1; for (let i = 0; i < m.length; i++) if (frame[lab[i]]) m[i] = 0;
     const d = dist(m, W, H, 1), r = size * 0.008, fat = new Uint8Array(m.length); for (let i = 0; i < m.length; i++) fat[i] = d[i] <= r ? 1 : 0; let B = parts(fat, W, H).list.slice(1).map(p => ({ x0: p.x0, y0: p.y0, x1: p.x1, y1: p.y1 })).filter(p => Math.max(p.x1 - p.x0, p.y1 - p.y0) > size * 0.05);
     const A = q => (q.x1 - q.x0) * (q.y1 - q.y0), lap = (p, q) => Math.max(0, Math.min(p.x1, q.x1) - Math.max(p.x0, q.x0)) * Math.max(0, Math.min(p.y1, q.y1) - Math.max(p.y0, q.y0));
     for (let go = true; go;) { go = false; for (let i = 0; i < B.length && !go; i++) for (let j = i + 1; j < B.length; j++) if (lap(B[i], B[j]) > Math.min(A(B[i]), A(B[j])) * 0.12) { const p = B[i], q = B[j]; B.splice(j, 1); B[i] = { x0: Math.min(p.x0, q.x0), y0: Math.min(p.y0, q.y0), x1: Math.max(p.x1, q.x1), y1: Math.max(p.y1, q.y1) }; go = true; break; } }
