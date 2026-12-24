@@ -60,3 +60,53 @@ test('filled tables and paired pillows on a shaded plan survive the stair check'
   assert.ok(at('table', 7, 5.6), JSON.stringify(list));
   assert.equal(at('bed', bed[0], bed[1])?.face, 'e', JSON.stringify(list));
 });
+
+test('five regularly spaced treads identify a short flight', () => {
+  const h = house('solid', { extras: false }), s = h.sheet;
+  for (let i = 0; i < 5; i++) {
+    const a = h.X([7 + i * 0.3, 5.6]), b = h.X([7 + i * 0.3, 6.7]);
+    s.line(...a, ...b, 1.5, [60, 60, 60]);
+  }
+  const o = { ...R.read(s), ppm: h.ppm, width: s.width, height: s.height };
+  assert.equal(R.stairs(o).length, 1);
+});
+
+test('three adjacent shaded cushions face away from their backing wall', () => {
+  const h = house('rendered', { extras: false }), s = h.sheet;
+  for (let i = 0; i < 3; i++) {
+    const a = h.X([8 + i * 0.45, 0.15]), b = h.X([8.41 + i * 0.45, 0.46]);
+    const c = [30, 30, 40];
+    s.line(...a, b[0], a[1], 2, c);
+    s.line(...a, a[0], b[1], 2, c);
+    s.line(...b, b[0], a[1], 2, c);
+    s.line(...b, a[0], b[1], 2, c);
+  }
+  assert.equal(found(h).list.find(p => p.kind === 'sofa')?.face, 's');
+});
+
+test('four round burners distinguish a worktop from a cupboard', () => {
+  const h = furnished('solid', [[8.2, 0.12, 2, 0.76]]);
+  for (const x of [9, 9.4]) for (const y of [0.32, 0.69]) oval(h, x, y, 0.22, 0.22);
+  const { list } = found(h);
+  assert.equal(list.find(p => p.kind === 'worktop')?.face, 's', JSON.stringify(list));
+});
+
+test('a dark sash channel inside a thick blueprint wall is glazing', () => {
+  const h = house('blue', { extras: false }), s = h.sheet;
+  s.line(...h.X([4.3, 0]), ...h.X([5.8, 0]), 4, [28, 66, 140]);
+  const x = h.X([5, 0])[0];
+  const top = R.read(s).walls.filter(w => Math.abs(w.a[1] - h.X([5, 0])[1]) < 4);
+  assert.ok(top.some(w => w.ops.some(o => o.k === 'w' && Math.abs(w.a[0] - x) > o.s && Math.abs(w.a[0] - x) < o.e)));
+});
+
+test('a shaded counter needs fittings on both legs of its inside corner', () => {
+  const h = house('rendered', { extras: false }), s = h.sheet;
+  const stroke = (a,b,n) => s.line(...h.X(a), ...h.X(b), n, [30,30,30]);
+  stroke([9,0.6],[11.4,0.6],2);
+  stroke([11.4,0.6],[11.4,3],2);
+  stroke([9.8,0.3],[10.2,0.3],14);
+  assert.equal(found(h).list.filter(p => p.kind === 'worktop').length, 0);
+  stroke([11.7,1.4],[11.7,1.8],14);
+  const items = found(h).list;
+  assert.deepEqual(items.filter(p => p.kind === 'worktop').map(p => p.face).sort(), ['s','w'], JSON.stringify(items));
+});
