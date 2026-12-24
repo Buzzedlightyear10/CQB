@@ -434,7 +434,24 @@
       for (let i = 0; i < k.length - 1; i++) { const p = c.slice(k[i], k[i + 1] + 1); if (p.length < 3) continue; const s = fit(p, trim); s.n = p.length; if (segLen(s) >= 2) S.push(s); }
     }
     // texture or noise: next to nothing in it runs straight for any distance
-    let far = 0, all = 0; for (const s of S) { const L = segLen(s); all += L; if (L > size * 0.03) far += L; } if (!S.length || far < all * 0.2) return none;
+    let far = 0, all = 0; for (const s of S) { const L = segLen(s); all += L; if (L > size * 0.03) far += L; } if (!S.length || far < all * 0.1) return none;
+    // Hatching can dominate the trace length. Keep a drawing only if long
+    // straight runs independently support both building axes.
+    if (far < all * 0.2) {
+      const a = axis(S);
+      const fragments = [];
+      for (const s of S) {
+        if (segLen(s) < Math.max(th * 0.6, size * 0.005)) continue;
+        for (const angle of [a, a + 90]) if (angDiff(angOf(s), angle) < 12) {
+          fragments.push(turnTo(s, angle));
+          break;
+        }
+      }
+      S = merge(fragments, th * 0.7, th * 1.5).filter(s => segLen(s) >= size * 0.012);
+      const support = angle => S.reduce((n, s) =>
+        n + (segLen(s) > size * 0.03 && angDiff(angOf(s), angle) < 7 ? segLen(s) : 0), 0);
+      if (Math.min(support(a), support(a + 90)) < size * 0.5) return none;
+    }
     const ax = axis(S), snap = (s, t) => { for (const a of [ax, ax + 90]) if (angDiff(angOf(s), a) < t) return turnTo(s, a); return s; };
     if (wm.style === 'double') S = S.filter(s => Math.min(angDiff(angOf(s), ax), angDiff(angOf(s), ax + 90)) < 12);
     const small = line ? size * 0.02 : th * 0.9; S = S.map(s => snap(s, segLen(s) < size * 0.06 ? 16 : 7)); const tol = line ? size * 0.009 : Math.max(2, th * 0.55);
