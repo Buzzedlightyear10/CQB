@@ -350,3 +350,11 @@ test('crosshatched walls retain the door between their outlines', () => {
   assert.equal(got.walls.length, 4);
   checkOps(got, [{ a: [60, 448], b: [660, 448], ops: [{ s: 260, e: 340, k: 'd' }] }], sheet.width);
 });
+
+test('review marks an ambiguous passage but trusts a clean swing', () => {
+  const ops = R.read(house('solid', { house: GARAGE('G') }).sheet).walls.flatMap(w => w.ops);
+  const gap = ops.find(o => o.k === 'g'), door = ops.find(o => o.k === 'd');
+  assert.equal(gap.doubt, true);
+  assert.ok(!door.doubt && door.confidence > gap.confidence);
+  assert.ok(ops.every(o => o.confidence >= 0 && o.confidence <= 1));
+});

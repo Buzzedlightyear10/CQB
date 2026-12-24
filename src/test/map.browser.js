@@ -33,7 +33,44 @@ const JOBS = {
   async play(b, base) {
     const k = await start(b, base, { ...devices['Pixel 7'] }), { p } = k; await k.list(); await k.up([await k.file('metric', 'ground'), await k.file('metric', 'first')]); assert.equal(await p.$$eval('.mb-tabs [data-f]', e => e.length), 2); say('two drawings make two floors');
     // one certain staircase in the middle of the ground floor
-    await p.waitForTimeout(500); await p.evaluate(() => new Promise((ok, no) => { const q = indexedDB.open('cqb-maps', 1); q.onerror = () => no(q.error); q.onsuccess = () => { const s = q.result.transaction('maps', 'readwrite').objectStore('maps'), g = s.getAll(); g.onsuccess = () => { const m = g.result[0], f = m.floors[0], X = f.walls.flatMap(w => [w.a[0], w.b[0]]), Y = f.walls.flatMap(w => [w.a[1], w.b[1]]); f.stairs = [{ x: Math.min(...X) + f.ppm * 1.2, y: Math.min(...Y) + f.ppm * 1.4, w: f.ppm * 1.1, h: f.ppm * 2.4, up: 'n' }]; f.items = []; m.floors[1].items = []; m.floors[1].stairs = []; s.put(m).onsuccess = () => ok(); }; }; })); await p.reload(); await p.waitForSelector('.mb-svg');
+    await p.waitForTimeout(500); await p.evaluate(() => new Promise((ok, no) => { const q = indexedDB.open('cqb-maps', 1); q.onerror = () => no(q.error); q.onsuccess = () => { const s = q.result.transaction('maps', 'readwrite').objectStore('maps'), g = s.getAll(); g.onsuccess = () => { const m = g.result[0], f = m.floors[0], X = f.walls.flatMap(w => [w.a[0], w.b[0]]), Y = f.walls.flatMap(w => [w.a[1], w.b[1]]); f.stairs = [{ x: Math.min(...X) + f.ppm * 1.2, y: Math.min(...Y) + f.ppm * 1.4, w: f.ppm * 1.1, h: f.ppm * 2.4, up: 'n' }]; f.items = [{ kind: 'box', x: f.w / 3, y: f.h / 3, w: f.ppm, h: f.ppm, doubt: true }];
+      const ops = f.walls.flatMap(w => w.ops);
+      ops.forEach(o => delete o.doubt);
+      ops[0].doubt = true;
+      m.floors[1].items = []; m.floors[1].stairs = []; s.put(m).onsuccess = () => ok(); }; }; })); await p.reload(); await p.waitForSelector('.mb-svg');
+    const count = async n => {
+      assert.equal(await p.textContent('[data-review]'), `Check doubtful (${n})`);
+      assert.equal(await p.locator('.mb-doubt').count(), n);
+    };
+    await count(2);
+    await p.tap('[data-review]');
+    assert.ok(await p.$('.op.on'));
+    await p.keyboard.press('q');
+    assert.ok(await p.$('.fu.on:focus'));
+    const centred = await p.$eval('.fu.on rect', rect => {
+      const a = rect.getBoundingClientRect(), b = rect.ownerSVGElement.getBoundingClientRect();
+      return Math.abs(a.left + a.right - b.left - b.right) < 2 && Math.abs(a.top + a.bottom - b.top - b.bottom) < 2;
+    });
+    assert.ok(centred);
+    await count(2);
+    await p.tap('[data-a="turn"]');
+    await count(1);
+    await p.tap('[data-undo]');
+    await count(2);
+    await p.tap('[data-review]');
+    assert.equal(await p.textContent('[data-a="confirm"]'), 'Looks right');
+    await p.tap('[data-a="confirm"]');
+    await count(1);
+    await p.waitForTimeout(700);
+    await p.reload();
+    await p.waitForSelector('.mb-svg');
+    await count(1);
+    await p.tap('[data-review]');
+    assert.ok(await p.$('.fu.on'));
+    await p.tap('[data-a="del"]');
+    await count(0);
+    assert.ok(await p.isDisabled('[data-review]'));
+    say('phone review steps through openings and furniture, remembers confirmation and supports undo');
     await p.click('.mb-play'); await p.waitForFunction(() => window.MapPlay.now && window.MapPlay.now(), null, { timeout: 60000 }); await p.waitForTimeout(1500);
     assert.match(await p.$eval('.mp', e => e.className), /turned/); const st = await p.$eval('.mp-stick', e => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2, innerWidth, innerHeight]; }); assert.ok(st[1] > st[3] / 2); say('a phone held upright shows it sideways, with the stick on the right');
     const put = s => p.evaluate(() => { const c = window.MapPlay.now(), s = c.W.stairs[0]; Object.assign(c.p, { x: (s.x0 + s.x1) / 2, z: s.z1 + 0.6, y: 0, yaw: 0 }); return c.W.fh; }), top = await put(), cd = await k.c.newCDPSession(p), T = (type, L) => cd.send('Input.dispatchTouchEvent', { type, touchPoints: L.map(([x, y, id]) => ({ x, y, id })) });
