@@ -548,6 +548,25 @@
         return true;
       }));
     }
+    // Drawings side by side on one sheet: a wall never runs on across the paper between them. An opening that spans the gutter
+    // between two drawings, with its two ends in different ones, is that paper: the wall stops either side of it.
+    const clear = (s, t, R) => { const u = dirOf(s), c = [s.a[0] + u[0] * t, s.a[1] + u[1] * t]; for (const g of [1, -1]) for (let d = th + 2; d < R; d++) { const x = Math.round(c[0] - u[1] * d * g), y = Math.round(c[1] + u[0] * d * g); if (x < 0 || y < 0 || x >= W || y >= H) break; if (pen[y * W + x]) return false; } return true; };
+    if (S.some(s => (ops.get(s) || []).some(o => { for (let t = o.s; t <= o.e; t += 2) if (clear(s, t, size * 0.08)) return true; return false; }))) { const D = drawings(ink, W, H, pen).map(q => q.in); if (D.length >= 2) {
+      const box = p => D.findIndex(q => p[0] >= q.x0 && p[0] <= q.x1 && p[1] >= q.y0 && p[1] <= q.y1), T = [];
+      for (const s of S) {
+        const O = (ops.get(s) || []).slice().sort((p, q) => p.s - q.s), u = dirOf(s), at = t => [s.a[0] + u[0] * t, s.a[1] + u[1] * t];
+        // the paper between them: any line across the wall there, from end to end of the two drawings, meets no ink
+        const gut = O.find(o => { const i = box(at(o.s)), j = box(at(o.e)); if (i < 0 || j < 0 || i === j) return false; const out = []; for (let t = o.s; t <= o.e; t += 1) if (box(at(t)) < 0) out.push(t); if (!out.length) return false;
+          const v = Math.abs(u[0]) > Math.abs(u[1]), lo = Math.min(D[i][v ? 'y0' : 'x0'], D[j][v ? 'y0' : 'x0']), hi = Math.max(D[i][v ? 'y1' : 'x1'], D[j][v ? 'y1' : 'x1']);
+          return out.every(t => { const c = at(t); let n = 0; for (let k = Math.round(lo); k <= hi; k++) { const x = v ? Math.round(c[0]) : k, y = v ? k : Math.round(c[1]); if (x >= 0 && y >= 0 && x < W && y < H && pen[y * W + x]) n++; } return n <= (hi - lo) * 0.01 + 3; }); });
+        if (!gut) { T.push(s); continue; }
+        // each side ends at the drawing's own corner, where the opening may have begun a little short of it
+        const reach = Math.max(th * 3, 6), end = (t0, dir) => { let best = t0; for (const t of S) { if (t === s || angDiff(angOf(t), angOf(s)) < 60) continue; const X = cross(s, t); if (!X) continue; const k = pos(X, s), q = pos(X, t); if (q < -reach || q > segLen(t) + reach || (k - t0) * dir < 0 || Math.abs(k - t0) > reach) continue; if (Math.abs(k - t0) > Math.abs(best - t0) || best === t0) best = k; } return best; };
+        const A = { ...s, a: s.a, b: at(end(gut.s, 1)) }, B = { ...s, a: at(end(gut.e, -1)), b: s.b }; ops.delete(s);
+        ops.set(A, O.filter(o => o.e <= gut.s)); ops.set(B, O.filter(o => o.s >= gut.e).map(o => ({ ...o, s: o.s - gut.e, e: o.e - gut.e }))); T.push(A, B);
+      }
+      S = T.filter(s => segLen(s) >= 2);
+    } }
     S = tidy(S, ops, { size, th, line, R0, W, H });
     // Low resolution reverse prints can merge a sash with the wall during
     // thickening. Look back at the unfilled ink for a narrow dark channel
@@ -628,8 +647,8 @@
 
   // ---------- a sheet with several drawings on it ----------
   // Boxes round each separate drawing: floor plans, elevations, sections. One drawing, or none that stand apart, gives an empty list.
-  function drawings(ink, W, H) {
-    const size = Math.max(W, H), m = unlettered(ink, W, H), { lab, list } = parts(m, W, H), frame = new Uint8Array(list.length); for (const p of list) if (p && p.w > W * 0.8 && p.h > H * 0.8 && p.n < p.w * p.h * 0.06) frame[p.id] = 1; for (let i = 0; i < m.length; i++) if (frame[lab[i]]) m[i] = 0;
+  function drawings(ink, W, H, pen) {
+    const size = Math.max(W, H), m = pen ? pen.slice() : unlettered(ink, W, H), { lab, list } = parts(m, W, H), frame = new Uint8Array(list.length); for (const p of list) if (p && p.w > W * 0.8 && p.h > H * 0.8 && p.n < p.w * p.h * 0.06) frame[p.id] = 1; for (let i = 0; i < m.length; i++) if (frame[lab[i]]) m[i] = 0;
     const d = dist(m, W, H, 1), r = size * 0.008, fat = new Uint8Array(m.length); for (let i = 0; i < m.length; i++) fat[i] = d[i] <= r ? 1 : 0; let B = parts(fat, W, H).list.slice(1).map(p => ({ x0: p.x0, y0: p.y0, x1: p.x1, y1: p.y1 })).filter(p => Math.max(p.x1 - p.x0, p.y1 - p.y0) > size * 0.05);
     const A = q => (q.x1 - q.x0) * (q.y1 - q.y0), lap = (p, q) => Math.max(0, Math.min(p.x1, q.x1) - Math.max(p.x0, q.x0)) * Math.max(0, Math.min(p.y1, q.y1) - Math.max(p.y0, q.y0));
     for (let go = true; go;) { go = false; for (let i = 0; i < B.length && !go; i++) for (let j = i + 1; j < B.length; j++) if (lap(B[i], B[j]) > Math.min(A(B[i]), A(B[j])) * 0.12) { const p = B[i], q = B[j]; B.splice(j, 1); B[i] = { x0: Math.min(p.x0, q.x0), y0: Math.min(p.y0, q.y0), x1: Math.max(p.x1, q.x1), y1: Math.max(p.y1, q.y1) }; go = true; break; } }
