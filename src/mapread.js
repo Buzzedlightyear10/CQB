@@ -400,7 +400,27 @@
     let ops, leafs; const limG = size * 0.13, limE = size * 0.3;
     for (;;) {
     ops = new Map(S.map(s => [s, []])); leafs = [];
-    const kindOf = (s, p, e) => { const g = e - p, got = g < size * 0.22 && probe.swing(s, p, e, pt, slack, line), sw = got && (!good || (got.q >= good && got.leaf > 0.6)) ? got : null, tq = line ? null : probe.threshold(s, p, e, th), glazed = !line && probe.panes(s, p, e, tq.ww > 0 ? Math.min(th, tq.ww) : th) > 0.72, /* look for panes within this wall's own faces */ bare = !line && sw && (sw.pair ? sw.leaf < 0.95 || g < th * 4.2 : g < th * (sw.leaf < 0.4 ? 3.2 : 1.8)) && probe.glass(s, p, e, th) > 0.85; /* a line right across the gap, and no full leaf or no room for one */ if (sw && !bare && (!glazed || (sw.arc > 0.93 && sw.leaf > 0.75))) { leafs.push({ s: { a: s.a.slice(), b: s.b.slice() }, p, e, sw }); Q.push(sw.q); return Object.assign({ k: 'd' }, sw.pair ? { pair: 1 } : { hinge: sw.hinge }, { side: sw.side }); } if (!glazed && !line && !swings && g >= th * 1.5 && g <= th * 9 && tq.f > 0.8 && g >= tq.ww * 1.8) { leafless++; return { k: 'd', hinge: 0, side: tq.side }; } /* only where doors are not drawn with their swings: there one line across is glass */ if (glazed || (!line && probe.glass(s, p, e, th) > 0.85)) { if (!line && (g <= th * 1.5 || (g <= th * 3 && bareMax(s, p, e) <= th * 1.5))) return { k: 'x' }; /* lines across a sliver no wider than the wall are the drafting, not a window: close it */ if (!line && probe.treads(s, p, e, th)) return null; /* a tread of a flight of stairs is no window, and the walls either side of the flight are not one wall */ const pa = line ? null : probe.pattern(s, p, e, th); if (pa && pa.band > 0.85) return { k: 'x' }; /* the wall goes on, only drawn thinner */ if (pa && g > th * 12 && !pa.mull && pa.inner < 0.3) return { k: 'g' }; /* plain lines along the faces of a gap wider than any window, with no frame, mullion or glass between: a garage door, and nobody can be kept out by it */ return { k: 'w' }; } return g < limG ? { k: 'g' } : null; };
+    // On shaded renderings a continuous coloured frame can run right past
+    // a furnishing that resembles a swing. Look along the wall, so a block
+    // of coloured flooring beside it cannot supply the frame.
+    const colouredFrame = (s, p, e) => {
+      const [ux, uy] = dirOf(s), data = img.data;
+      for (let offset = -Math.ceil(th * 0.65); offset <= th * 0.65; offset++) {
+        let hits = 0;
+        for (let i = 1; i <= 20; i++) {
+          const t = p + (e - p) * i / 21;
+          const x = Math.round(s.a[0] + ux * t - uy * offset), y = Math.round(s.a[1] + uy * t + ux * offset);
+          if (x < 0 || x >= W || y < 0 || y >= H) continue;
+          const j = (y * W + x) * 4, r = data[j], g = data[j + 1], b = data[j + 2];
+          if ((ink.pale || ink)[y * W + x] && Math.max(r, g, b) - Math.min(r, g, b) >= 60) hits++;
+        }
+        if (hits >= 14) return true;
+      }
+      return false;
+    };
+    // A swing spanning many wall thicknesses needs a clear arc. Otherwise
+    // unrelated linework can connect distant walls across open space.
+    const kindOf = (s, p, e) => { const g = e - p, got = g < size * 0.22 && probe.swing(s, p, e, pt, slack, line), sw = got && (line || wallShade || g <= th * 10 || got.q >= 0.85) && (!good || (got.q >= good && got.leaf > 0.6)) ? got : null, tq = line ? null : probe.threshold(s, p, e, th), glazed = !line && probe.panes(s, p, e, tq.ww > 0 ? Math.min(th, tq.ww) : th) > 0.72, /* look for panes within this wall's own faces */ bare = !line && sw && (sw.pair ? sw.leaf < 0.95 || g < th * 4.2 : g < th * (sw.leaf < 0.4 ? 3.2 : 1.8)) && probe.glass(s, p, e, th) > 0.85; /* a line right across the gap, and no full leaf or no room for one */ if (wallShade && sw && !line && colouredFrame(s, p, e)) return { k: 'w' }; if (sw && !bare && (!glazed || (sw.arc > 0.93 && sw.leaf > 0.75))) { leafs.push({ s: { a: s.a.slice(), b: s.b.slice() }, p, e, sw }); Q.push(sw.q); return Object.assign({ k: 'd' }, sw.pair ? { pair: 1 } : { hinge: sw.hinge }, { side: sw.side }); } if (!glazed && !line && !swings && g >= th * 1.5 && g <= th * 9 && tq.f > 0.8 && g >= tq.ww * 1.8) { leafless++; return { k: 'd', hinge: 0, side: tq.side }; } /* only where doors are not drawn with their swings: there one line across is glass */ if (glazed || (!line && probe.glass(s, p, e, th) > 0.85)) { if (!line && (g <= th * 1.5 || (g <= th * 3 && bareMax(s, p, e) <= th * 1.5))) return { k: 'x' }; /* lines across a sliver no wider than the wall are the drafting, not a window: close it */ if (!line && probe.treads(s, p, e, th)) return null; /* a tread of a flight of stairs is no window, and the walls either side of the flight are not one wall */ const pa = line ? null : probe.pattern(s, p, e, th); if (pa && pa.band > 0.85) return { k: 'x' }; /* the wall goes on, only drawn thinner */ if (pa && g > th * 12 && !pa.mull && pa.inner < 0.3) return { k: 'g' }; /* plain lines along the faces of a gap wider than any window, with no frame, mullion or glass between: a garage door, and nobody can be kept out by it */ return { k: 'w' }; } return g < limG ? { k: 'g' } : null; };
     // the part of a gap with no wall in it: a door right beside a corner leaves a stub too short to be found as a wall of its own
     // the longest stretch along the wall's middle with no wall in it
     const bareMax = (s, p, e) => { const u = dirOf(s); let best = 0, r = p; for (let d = p; d <= e + 1; d++) { const x = Math.round(s.a[0] + u[0] * d), y = Math.round(s.a[1] + u[1] * d); if (d > e || (x >= 0 && y >= 0 && x < W && y < H && wallPix[y * W + x])) { best = Math.max(best, d - r); r = d + 1; } } return best; };
@@ -452,12 +472,14 @@
     // mostly gap and little wall: a stray mark stretched until it met something
     if (!line) S = S.filter(s => { const L = segLen(s), gap = ops.get(s).reduce((n, o) => n + (o.k === 'w' ? 0 : o.e - o.s), 0), n = solidOn(s, 0, L); return n > gap * (slant(s) ? 1.2 : 0.22) && !(slant(s) && L < th * 4 && (free(s, 'a', R0) || free(s, 'b', R0))); });
     // A door whose wall is only a stub, too short to be found: from every wall end and corner, look across to the next wall for a clear swing.
+    // A single arc with no supporting wall is easy to find in dense symbols.
+    // Require a clean arc or independent swings at both jambs.
     const stubDoors = () => { const add = [], seen = [];
       for (const s of S) for (const end of ['a', 'b']) { const loose = free(s, end, R0 * 1.3), u = dirOf(s), q = end === 'a' ? 1 : -1; if (segLen(s) < th * 3) continue; let best = null;
         for (const [vx, vy] of [[-u[1], u[0]], [u[1], -u[0]], [Math.cos(ax * D2R), Math.sin(ax * D2R)], [-Math.cos(ax * D2R), -Math.sin(ax * D2R)], [-Math.sin(ax * D2R), Math.cos(ax * D2R)], [Math.sin(ax * D2R), -Math.cos(ax * D2R)]]) for (const back of loose ? [0, th * 0.5, th, -th * 0.5] : [0]) {
           const a = [s[end][0] + u[0] * back * q, s[end][1] + u[1] * back * q], w = { a, b: [a[0] + vx * limG, a[1] + vy * limG] }; let to = 0; for (const t of S) { if (t === s) continue; const x = cross(w, t); if (!x) continue; const m = pos(x, t), k = pos(x, w); if (m < -th || m > segLen(t) + th || k < th * 3 || k > limG || (to && k > to)) continue; to = k; } if (!to || seen.some(k => hyp(k[0] - a[0], k[1] - a[1]) < th && k[2] * vx + k[3] * vy > 0.99)) continue;
           // a stub's own wall can come out short, so the gap looks wider than the door: also try it a wall's thickness in from either end
-          w.b = [a[0] + vx * to, a[1] + vy * to]; for (const [p0, e0] of bares(w, th / 2, to - th / 2)) for (const [p, e] of [[p0, e0], [p0, e0 - th], [p0 + th, e0]]) { if (e - p < th * 2.5 || solidOn(w, p + th * 0.6, e - th * 0.6) > (e - p) * 0.12) continue; const sw = probe.swing(w, p, e, pt, slack, line); if (sw && sw.q >= good - 0.02 && sw.arc > 0.86 && sw.leaf > 0.75 && !(best && best.sw.q >= sw.q)) best = { w, p, e, sw, s, end, loose, v: [vx, vy] }; } }
+          w.b = [a[0] + vx * to, a[1] + vy * to]; for (const [p0, e0] of bares(w, th / 2, to - th / 2)) for (const [p, e] of [[p0, e0], [p0, e0 - th], [p0 + th, e0]]) { if (e - p < th * 2.5 || solidOn(w, p + th * 0.6, e - th * 0.6) > (e - p) * 0.12) continue; const sw = probe.swing(w, p, e, pt, slack, line); if (sw && sw.q >= good - 0.02 && (sw.pair || sw.q >= 0.92) && sw.arc > 0.86 && sw.leaf > 0.75 && !(best && best.sw.q >= sw.q)) best = { w, p, e, sw, s, end, loose, v: [vx, vy] }; } }
         if (!best || closed(best.w, best.p, best.e) || add.some(o => Math.abs(off(best.w.a, o.w)) < th * 2 && Math.abs(off(best.w.b, o.w)) < th * 2)) continue; add.push(best); seen.push([...best.w.a, ...best.v]); }
       for (const o of add) { S.push(o.w); ops.set(o.w, [Object.assign({ s: o.p, e: o.e, k: 'd' }, o.sw.pair ? { pair: 1 } : { hinge: o.sw.hinge }, { side: o.sw.side })]); if (o.loose) o.s[o.end] = o.w.a.slice(); } };
     if (good) stubDoors();
