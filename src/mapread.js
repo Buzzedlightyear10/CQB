@@ -256,7 +256,7 @@
     return o;
   }
   // pen: all the linework, for the width of the pen lines, when ink holds only what can be wall
-  function wallMask(ink, W, H, pen = ink) {
+  function wallMask(ink, W, H, pen = ink, outlinesOnly = false) {
     const size = Math.max(W, H), st = strokes(pen, W, H), h = new Float32Array(Math.ceil(size * 0.08) + 2); for (let i = 0; i < pen.length; i++) if (pen[i]) { const w = Math.round(st[i]); if (w < h.length) h[w] += 1 / Math.max(1, w); }
     let ht = 0; for (const v of h) ht += v; const hs = h.map((v, i) => v + (h[i + 1] || 0)); let tw = 0; // width of the finest pen line in real use
     for (let w = 1; w < h.length - 1 && !tw; w++) if (hs[w] > ht * 0.07 && h[w] >= h[w + 1]) tw = w; if (!tw) for (let w = 1; w < h.length; w++) if (h[w] > (h[tw] || 0)) tw = w;
@@ -265,7 +265,7 @@
     let ix0 = W, ix1 = 0, iy0 = H, iy1 = 0; for (let i = 0; i < ink.length; i++) if (ink[i]) { const x = i % W, y = (i / W) | 0; ix0 = Math.min(ix0, x); ix1 = Math.max(ix1, x); iy0 = Math.min(iy0, y); iy1 = Math.max(iy1, y); }
     const good = q => q.L > size * 0.9 && q.w > (ix1 - ix0) * 0.3 && q.h > (iy1 - iy0) * 0.3 && q.th > 0;
     // solid walls: clearly thicker than the pen lines
-    const cut = Math.max(4, tw * 2.2 + 1) / 2, solid = tw < size * 0.012 && fatten(ink, cut); if (solid) { const q = worth(solid); if (good(q)) {
+    const cut = Math.max(4, tw * 2.2 + 1) / 2, solid = !outlinesOnly && tw < size * 0.012 && fatten(ink, cut); if (solid) { const q = worth(solid); if (good(q)) {
       // thinner walls joined to those: inner walls on a soft blueprint are hardly thicker than its pen lines, but they run into the outer walls
       const tc = Math.max(4, tw * 1.6 + 1) / 2, added = new Uint8Array(ink.length);
       if (tw < 2) { const thin = fatten(ink, tc); if (thin) { const { lab, list } = parts(thin, W, H), on = new Uint8Array(list.length); for (let i = 0; i < thin.length; i++) if (solid[i] && thin[i]) on[lab[i]] = 1; for (let i = 0; i < thin.length; i++) if (thin[i] && on[lab[i]] && !solid[i]) { solid[i] = 1; added[i] = 1; } } }
@@ -412,7 +412,21 @@
   function read(img, { words = [] } = {}) {
     const W = img.width, H = img.height, none = { walls: [], th: 0, style: 'none', axis: 0 }; if (W < 40 || H < 40) return none;
     const ink = inkOf(img), size = Math.max(W, H); if (unphoto(ink, W, H) > 0.45) return none; /* a photograph, not a drawing */ unedge(ink, W, H); let cnt = 0; for (const v of ink) cnt += v; if (cnt < size * 0.3 || cnt > W * H * 0.6) return none;
-    const pen = unlettered(ink, W, H), wi = wallInk(img, ink, W, H), wallShade = wi.shade || 0, wm = wallMask(unlettered(wi, W, H), W, H, pen), line = wm.style === 'line', mask = wm.mask; let th = Math.max(2, wm.th);
+    const pen = unlettered(ink, W, H), wi = wallInk(img, ink, W, H), wallShade = wi.shade || 0, drawing = unlettered(wi, W, H);
+    const trace = outlinesOnly => {
+      const wm = wallMask(drawing, W, H, pen, outlinesOnly);
+      if (outlinesOnly && wm.style !== 'double') return none;
+      return traceWalls(img, words, ink, pen, wallShade, wm, none);
+    };
+    // Hatching can pass the solid ink test but skeletonize into isolated
+    // fragments. Retry only a rejected mask, keeping the photo exclusions.
+    return trace(false) || trace(true);
+  }
+
+  function traceWalls(img, words, ink, pen, wallShade, wm, none) {
+    const W = img.width, H = img.height, size = Math.max(W, H);
+    const rejected = wm.style === 'solid' ? null : none;
+    const line = wm.style === 'line', mask = wm.mask; let th = Math.max(2, wm.th);
     // lettering and other small marks
     if (!line) unword(mask, words, W, H, th);
     { const { lab, list } = parts(mask, W, H), lim = size * (line ? 0.055 : 0.012); for (let i = 0; i < mask.length; i++) if (mask[i]) { const p = list[lab[i]]; if (Math.max(p.w, p.h) < lim) mask[i] = 0; } }
@@ -448,7 +462,7 @@
       for (let i = 0; i < k.length - 1; i++) { const p = c.slice(k[i], k[i + 1] + 1); if (p.length < 3) continue; const s = fit(p, trim); s.n = p.length; if (segLen(s) >= 2) S.push(s); }
     }
     // texture or noise: next to nothing in it runs straight for any distance
-    let far = 0, all = 0; for (const s of S) { const L = segLen(s); all += L; if (L > size * 0.03) far += L; } if (!S.length || far < all * 0.1) return none;
+    let far = 0, all = 0; for (const s of S) { const L = segLen(s); all += L; if (L > size * 0.03) far += L; } if (!S.length || far < all * 0.1) return rejected;
     // Hatching can dominate the trace length. Keep a drawing only if long
     // straight runs independently support both building axes.
     if (far < all * 0.2) {
@@ -464,7 +478,7 @@
       S = merge(fragments, th * 0.7, th * 1.5).filter(s => segLen(s) >= size * 0.012);
       const support = angle => S.reduce((n, s) =>
         n + (segLen(s) > size * 0.03 && angDiff(angOf(s), angle) < 7 ? segLen(s) : 0), 0);
-      if (Math.min(support(a), support(a + 90)) < size * 0.5) return none;
+      if (Math.min(support(a), support(a + 90)) < size * 0.5) return rejected;
     }
     const ax = axis(S), snap = (s, t) => { for (const a of [ax, ax + 90]) if (angDiff(angOf(s), a) < t) return turnTo(s, a); return s; };
     if (wm.style === 'double') S = S.filter(s => Math.min(angDiff(angOf(s), ax), angDiff(angOf(s), ax + 90)) < 12);
