@@ -280,7 +280,12 @@
     window.addEventListener('load', () => { const had = !!navigator.serviceWorker.controller; let reloaded = false;
       navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !reloaded) { reloaded = true; location.reload(); } });
       navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
-      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => { }); }); });
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => { }); });
+      // Build a map reads measurements off drawings with a text reader (~8 MB in mk/). Save it in the background while online,
+      // so the map builder can read sizes later with no connection, even if the map page was never opened online.
+      // Skipped when the device asks to save data; the map page still saves it on first use.
+      const save = navigator.connection && navigator.connection.saveData;
+      if (!save && navigator.onLine && window.MapKit) setTimeout(() => (window.requestIdleCallback || (f => f()))(() => window.MapKit.keep()), 15000); });
   }
 
   // ---- mission checklist builder ----
