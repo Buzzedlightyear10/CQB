@@ -25,6 +25,108 @@ function checkOps(got, truth, size, kinds = 'dw') {
 for (const style of ['solid', 'double', 'blue', 'sketch']) test(`reads a ${style} plan`, () => {
   const h = house(style), got = R.read(h.sheet); check(got, h.truth, h.sheet.width); checkOps(got, h.truth, h.sheet.width);
 });
+// A plan seller's rendered plan: grey walls with dark edges, among shaded furniture, floor tiles, a lawn with plants and a red boundary.
+test('reads a rendered plan with furniture, floor tiles, a lawn and a red boundary', () => {
+  const h = house('rendered'), got = R.read(h.sheet), xs = got.walls.flatMap(w => [w.a[0], w.b[0]]), ys = got.walls.flatMap(w => [w.a[1], w.b[1]]);
+  check(got, h.truth, h.sheet.width); checkOps(got, h.truth, h.sheet.width);
+  assert.ok(Math.abs((Math.max(...xs) - Math.min(...xs)) / (12 * h.ppm) - 1) < 0.04 && Math.abs((Math.max(...ys) - Math.min(...ys)) / (8 * h.ppm) - 1) < 0.04, `extent ${Math.max(...xs) - Math.min(...xs)} x ${Math.max(...ys) - Math.min(...ys)}`);
+});
+for (const style of ['rendered', 'solid']) test(`a door drawn as a bare gap with a line along one face is a door (${style})`, () => { const h = house(style, { leaves: false }), got = R.read(h.sheet); check(got, h.truth, h.sheet.width); checkOps(got, h.truth, h.sheet.width); });
+// inner walls half as thick as the outer ones: a door's line lies on the face of its own wall, however thick walls are elsewhere
+for (const style of ['rendered', 'solid']) test(`a bare-gap door in a thin inner wall beside thick outer walls is a door (${style})`, () => { const h = house(style, { leaves: false, outer: 0.4 }), got = R.read(h.sheet); check(got, h.truth, h.sheet.width); checkOps(got, h.truth, h.sheet.width, 'd'); });
+test('on a plan that draws its door swings, one line along a face of a gap is glass', () => { const h = house('solid', { glass: 'face' }), got = R.read(h.sheet); check(got, h.truth, h.sheet.width); checkOps(got, h.truth, h.sheet.width); });
+// a window that fills the wall from one corner to the next wall: nothing of the wall is left there to trace
+const CORNERWIN = { ...HOUSE, walls: HOUSE.walls.map(w => w.a[0] === 12 && w.b[0] === 12 ? { ...w, ops: [[0.1, 3.9, 'w'], [5, 6.4, 'w']] } : w) };
+for (const style of ['rendered', 'solid', 'blue', 'double']) test(`a window that fills a wall up to the corner is a window in a wall (${style})`, () => { const h = house(style, { house: CORNERWIN }), got = R.read(h.sheet); check(got, h.truth, h.sheet.width); checkOps(got, h.truth, h.sheet.width); });
+// a window and a doorway side by side in one gap, with no wall between them
+const WINDOOR = { ...HOUSE, walls: HOUSE.walls.map(w => w.a[1] === 8 && w.b[1] === 8 ? { ...w, ops: [[4.1, 5.5, 'w'], [5.5, 6.5, 'd', 0, -1]] } : w) };
+for (const style of ['rendered']) test(`a window and a doorway side by side in one gap are told apart (${style})`, () => { const h = house(style, { house: WINDOOR, leaves: false }), got = R.read(h.sheet); check(got, h.truth, h.sheet.width); checkOps(got, h.truth, h.sheet.width); });
+// one long window whose glazing thins along part of its length is still one window
+test('a long window drawn thinner along part of it is one window', () => {
+  const H = { ...HOUSE, walls: HOUSE.walls.map(w => w.a[1] === 8 && w.b[1] === 8 ? { ...w, ops: [[1, 4, 'w'], [5.5, 6.5, 'd', 0, -1]] } : w) }, h = house('rendered', { house: H, leaves: false }), s = h.sheet, [x0, y] = h.X([1, 8]), [x1] = h.X([4, 8]);
+  for (let x = Math.round(x0) + 1; x < x1; x++) { const thin = x > x0 + (x1 - x0) * 0.55; for (let v = -7; v <= 7; v++) s.dot(x, y + v, Math.abs(v) <= (thin ? 2 : 6) ? [120, 220, 230, 255] : [250, 250, 248, 255]); } // glass drawn as a filled band, narrower along the right part
+  const got = R.read(s); check(got, h.truth, s.width); checkOps(got, h.truth, s.width);
+});
+test('a sliver of a gap no wider than the wall is closed over, not an opening', () => { const H = { ...HOUSE, walls: HOUSE.walls.map(w => w.a[1] === 4.6 ? { ...w, ops: [[2.5, 2.62, 'x']] } : w) }; for (const style of ['rendered', 'solid']) { const h = house(style, { house: H }), got = R.read(h.sheet), p = h.X([2.56, 4.6]); check(got, h.truth, h.sheet.width); checkOps(got, h.truth, h.sheet.width); assert.ok(!got.walls.some(w => distToLine(p, w) < 8 && w.ops.some(o => Math.abs(along(p, w) - (o.s + o.e) / 2) < 20)), `${style}: opening at the sliver`); } });
+// a garage door: a gap wider than any window, drawn with plain lines along the wall's faces and no glass, frame or mullion between
+const GARAGE = k => ({ ...HOUSE, walls: HOUSE.walls.map(w => w.a[1] === 8 && w.b[1] === 8 ? { ...w, ops: [[1, 4, k], [5.5, 6.5, 'd', 0, -1]] } : w) });
+for (const [style, k] of [['blueprint', 'G'], ['solid', 'G'], ['solid', 'G1'], ['rendered', 'G']]) test(`a garage door drawn as plain lines across a wide gap is an opening, not a window (${style}, ${k === 'G' ? 'a line on each face' : 'one line'})`, () => { const h = house(style, { house: GARAGE(k) }), got = R.read(h.sheet); check(got, h.truth, h.sheet.width); checkOps(got, h.truth, h.sheet.width, 'dwg'); });
+test('a window as wide as a garage door, with its glass between the faces, is still a window (blueprint)', () => { const h = house('blueprint', { house: GARAGE('w') }), got = R.read(h.sheet); check(got, h.truth, h.sheet.width); checkOps(got, h.truth, h.sheet.width); });
+// a stretch of wall drawn a shade thinner than the rest, too thin to be taken for wall but nearly as thick: the wall goes on there
+test('a stretch of wall drawn a little thinner is wall, not a window; a thin line across a gap is still glass', () => {
+  const ops = (t1, t2) => { const h = house('blueprint'), s = h.sheet, [xa, y] = h.X([0.1, 4.6]), [xb] = h.X([4.9, 4.6]), [x0] = h.X([2, 4.6]), [x1] = h.X([3.2, 4.6]);
+    for (let x = Math.round(xa); x < xb; x++) { const t = x >= x0 && x < x1 ? t2 : t1; for (let v = -9; v <= 9; v++) s.dot(x, y + v, Math.abs(v) <= (t - 1) / 2 ? [232, 240, 250, 255] : [28, 66, 140, 255]); } // the hall wall redrawn t1 px thick, 1.2 m of it t2 px
+    s.blur(1); return R.read(s).walls.filter(w => Math.abs(w.a[1] - y) < 6 && Math.abs(w.b[1] - y) < 6).flatMap(w => w.ops.map(o => o.k)).join(''); };
+  assert.equal(ops(7, 6), '', '6 px of a 7 px wall'); assert.equal(ops(7, 5), '', '5 px of a 7 px wall'); assert.equal(ops(7, 3), 'w', 'a 3 px line');
+});
+// Grey walls among dark rendered furniture: six darker shades together outweigh the grey, but none alone does.
+// The wall along the lawn is too faint against the green to count as ink, so only the walls' own shade brings it back.
+test('the walls\' grey is their commonest thick shade, even where darker furniture outweighs it', () => {
+  const s = new Sheet(700, 500), wall = (x1, y1, x2, y2) => { s.line(x1, y1, x2, y2, 14, [20, 20, 20]); s.line(x1, y1, x2, y2, 10, [127, 127, 127]); };
+  for (let y = 307; y < 420; y++) for (let x = 60; x < 640; x++) s.data.set([170, 205, 170], (y * 700 + x) * 4);
+  wall(60, 60, 640, 60); wall(60, 60, 60, 300); wall(640, 60, 640, 300); wall(60, 300, 640, 300);
+  [40, 50, 60, 80, 90, 100].forEach((v, i) => { s.line(110, 90 + i * 33, 590, 90 + i * 33, 12, [v, v, v]); });
+  const ink = R.inkOf(s), o = R._.wallInk(s, ink, 700, 500), row = y => { let n = 0; for (let x = 120; x < 580; x++) n += o[y * 700 + x]; return n; };
+  assert.ok(row(300) > 440, `wall along the lawn ${row(300)} of 460`); assert.equal(row(90 + 2 * 33), 0, 'a band far darker than the walls is furniture');
+});
+// Walls that are not: a worktop or a plot line stitched from slivers by long "windows", and furniture outlined in black on a grey-walled plan.
+test('on a grey-walled plan a wall that is nearly all window between slivers is dropped, a wall of windows between real piers is kept', () => {
+  const s = new Sheet(600, 300), th = 13, seg = (a, b) => ({ a, b }), A = seg([50, 50], [470, 50]), B = seg([50, 150], [470, 150]), C = seg([50, 250], [330, 250]);
+  for (const q of [A, B, C]) s.line(...q.a, ...q.b, 10, [127, 127, 127]);
+  const ops = new Map([[A, [{ s: 10, e: 410, k: 'w' }]], [B, [{ s: 60, e: 200, k: 'w' }, { s: 260, e: 380, k: 'w' }]], [C, [{ s: 20, e: 260, k: 'g' }]]]);
+  assert.deepEqual(R._.unwall([A, B, C], ops, { img: s, W: 600, H: 300, th, shade: 127 }), [B, C]);
+  assert.deepEqual(R._.unwall([A, B, C], ops, { img: s, W: 600, H: 300, th, shade: 0 }), [A, B, C], 'black-walled plans draw bay windows and glazed corners so');
+});
+test('on a grey-walled plan a "wall" with none of the walls\' grey along it is furniture', () => {
+  const s = new Sheet(600, 300), seg = (a, b) => ({ a, b }); s.line(50, 60, 550, 60, 14, [20, 20, 20]); s.line(50, 60, 550, 60, 10, [127, 127, 127]); s.line(50, 200, 550, 200, 6, [20, 20, 20]);
+  const W = seg([50, 60], [550, 60]), F = seg([50, 200], [550, 200]), ops = new Map([[W, []], [F, []]]);
+  assert.deepEqual(R._.unwall([W, F], ops, { img: s, W: 600, H: 300, th: 13, shade: 127 }), [W]);
+  assert.deepEqual(R._.unwall([W, F], ops, { img: s, W: 600, H: 300, th: 13, shade: 0 }), [W, F], 'a plan with black walls keeps both');
+});
+test('on a grey-walled plan a short grey piece standing alone in a room is furniture', () => {
+  const s = new Sheet(600, 300), seg = (a, b) => ({ a, b }), Wl = seg([50, 60], [550, 60]), T = seg([300, 60], [300, 100]), F = seg([150, 200], [190, 200]), Fr = seg([350, 200], [500, 200]), P = seg([100, 76], [140, 76]);
+  for (const q of [Wl, T, F, Fr, P]) s.line(...q.a, ...q.b, 10, [127, 127, 127]);
+  const ops = new Map([Wl, T, F, Fr, P].map(q => [q, []]));
+  assert.deepEqual(R._.unwall([Wl, T, F, Fr, P], ops, { img: s, W: 600, H: 300, th: 13, shade: 127 }), [Wl, T, Fr], 'a short piece joined to a wall and a long free-standing wall stay; a sofa back along a wall goes');
+});
+// Shading drawn through the walls' grey: a wall's grey stops at a step (its outline, or the floor beside it); shading fades on past it
+test('on a grey-walled plan grey that fades on past the walls\' shade is shading, grey that stops at a step is a wall', () => {
+  const s = new Sheet(600, 300), seg = (a, b) => ({ a, b }), px = (x, y, v) => s.data.set([v, v, v], (y * 600 + x) * 4);
+  for (let y = 20; y < 100; y++) for (let x = 40; x < 560; x++) px(x, y, 150); s.line(50, 60, 550, 60, 10, [127, 127, 127]); // a wall straight onto a flat pale grey floor, no outline
+  for (let y = 150; y < 260; y++) for (let x = 40; x < 560; x++) px(x, y, Math.max(60, Math.min(240, 127 + (y - 205) * 1.6))); // dark grey to white
+  const Wl = seg([50, 60], [550, 60]), B = seg([50, 205], [550, 205]), ops = new Map([[Wl, []], [B, []]]);
+  assert.deepEqual(R._.unwall([Wl, B], ops, { img: s, W: 600, H: 300, th: 13, shade: 127 }), [Wl]);
+});
+// a bed's turned-back sheet shaded from dark grey through the walls' grey to white, its head against a wall: the reader took the shading for a wall
+test('on a grey-walled plan a bed shaded through the walls\' grey is not a wall', () => {
+  const h = house('rendered', { greyBed: true }), got = R.read(h.sheet), [x0, y0] = h.X([9.7, 0.1]), [x1, y1] = h.X([11.8, 2.3]);
+  check(got, h.truth, h.sheet.width); checkOps(got, h.truth, h.sheet.width);
+  const bed = got.walls.filter(w => { const m = [(w.a[0] + w.b[0]) / 2, (w.a[1] + w.b[1]) / 2]; return m[0] > x0 && m[0] < x1 && m[1] > y0 && m[1] < y1; });
+  assert.equal(bed.length, 0, `walls in the bed: ${JSON.stringify(bed.map(w => [w.a.map(Math.round), w.b.map(Math.round)]))}`);
+});
+// outside the building: a dimension line stitched into a "wall" by one long "window" goes; a shed with a door stays
+test('a "wall" outside the building that is nearly all window is a dimension line; a shed with a door stays', () => {
+  const seg = (a, b) => ({ a, b }), M = [seg([200, 200], [800, 200]), seg([800, 200], [800, 700]), seg([800, 700], [200, 700]), seg([200, 700], [200, 200])];
+  const dim = [seg([120, 690], [120, 350]), seg([120, 690], [120, 697])], shed = [seg([900, 200], [1000, 200]), seg([1000, 200], [1000, 300]), seg([1000, 300], [900, 300]), seg([900, 300], [900, 200])];
+  const ops = new Map([...M, ...dim, ...shed].map(s => [s, []])); ops.set(dim[0], [{ s: 9, e: 330, k: 'w' }]); ops.set(shed[2], [{ s: 30, e: 70, k: 'd', hinge: 0, side: 1 }]);
+  const out = R._.tidy([...M, ...dim, ...shed], ops, { size: 1100, th: 15, line: false, R0: 12, W: 1100, H: 900 });
+  assert.ok(!out.includes(dim[0]), 'the dimension line is dropped'); assert.ok([...M, ...shed].every(s => out.includes(s)), 'the house and the shed stay');
+});
+// a blueprint: white on blue, hollow walls with a pale fill, inner walls hardly thicker than the soft pen lines
+test('reads a blueprint whose inner walls are thin beside its soft pen lines', () => { const h = house('blueprint'), got = R.read(h.sheet); check(got, h.truth, h.sheet.width); checkOps(got, h.truth, h.sheet.width); });
+// A printed blueprint is darker where two hollow walls' insides meet. Thinned, such a corner or T comes out as a short slanting stroke
+// between the two walls: that is no wall, and the walls should meet each other. Every wall end of the test house is a corner or a T.
+test('the dark spots where a blueprint\'s hollow walls meet leave no slanting scraps, and the walls still meet', () => {
+  const h = house('blueprint'), s = h.sheet; for (const p of new Set(HOUSE.walls.flatMap(w => [w.a, w.b]).map(String))) { const [x, y] = h.X(p.split(',').map(Number)); for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) s.dot(x + a, y + b, [60, 90, 160, 255]); }
+  s.blur(1); const got = R.read(s), slant = w => { const a = Math.abs(Math.atan2(w.b[1] - w.a[1], w.b[0] - w.a[0]) * 180 / Math.PI) % 90; return Math.min(a, 90 - a) > 12; };
+  assert.deepEqual(got.walls.filter(w => slant(w)).map(w => [w.a.map(Math.round), w.b.map(Math.round)]), []); check(got, h.truth, s.width, { extra: 0 }); checkOps(got, h.truth, s.width);
+  for (const w of got.walls) for (const p of [w.a, w.b]) assert.ok(got.walls.some(v => v !== w && distToLine(p, v) < 2 && along(p, v) > -2 && along(p, v) < len(v) + 2), `the wall end at ${p.map(Math.round)} meets no other wall`);
+});
+// a "door" hardly wider than the wall is not one: a real door is at least about 0.6 m, several wall thicknesses
+for (const style of ['solid', 'blueprint', 'rendered']) test(`no door is reported hardly wider than the wall (${style})`, () => {
+  for (const wd of [0.2, 0.3]) { const H = { ...HOUSE, walls: HOUSE.walls.map(w => w.a[1] === 4.6 ? { ...w, ops: [[2, 2 + wd, 'd', 0, 1]] } : w) }, got = R.read(house(style, { house: H }).sheet);
+    const tiny = got.walls.flatMap(w => w.ops).filter(o => o.k === 'd' && o.e - o.s < got.th * 1.6); assert.deepEqual(tiny.map(o => Math.round(o.e - o.s)), [], `${wd} m door on th ${got.th}`); }
+});
 test('reads a phone photo of a sketch in uneven light', () => { const h = house('sketch'); h.sheet.photo(); const got = R.read(h.sheet); check(got, h.truth, h.sheet.width); checkOps(got, h.truth, h.sheet.width, 'd'); });
 test('reads a photo of a solid plan in uneven light', () => { const h = house('solid'); h.sheet.photo(); const got = R.read(h.sheet); check(got, h.truth, h.sheet.width); checkOps(got, h.truth, h.sheet.width); });
 for (const style of ['solid', 'sketch']) test(`reads diagonal walls (${style})`, () => {
@@ -101,3 +203,27 @@ const RIM = [[0, 0, 10, 0, 1], [10, 0, 10, 7, 1], [0, 7, 10, 7, 1, [[2, 3, -1]]]
 const opAt = (ops, x, y) => ops.filter(o => Math.hypot(o.x - x, o.y - y) < 0.4).map(o => o.k).join('');
 test('a solid stretch of a thinner hollow wall is not a window', () => { const ops = hollow([...RIM, [4, 0, 4, 7, 0, [[1.5, 2.4, 1], [3.6, 4.5, 1]]]]); assert.equal(ops.filter(o => Math.abs(o.x - 4) < 0.2 && o.k === 'w').length, 0, JSON.stringify(ops)); assert.equal(opAt(ops, 4, 1.95), 'd'); assert.equal(opAt(ops, 4, 4.05), 'd'); });
 test('a door close to a corner of a hollow wall is found', () => { const ops = hollow([...RIM, [4, 0, 4, 7, 0, [[1.2, 2.1, 1], [5.6, 6.5, 1]]], [4, 3.5, 10, 3.5, 0, [[0.6, 1.6, -1], [4, 4.9, -1]]]]); assert.equal(opAt(ops, 4, 6.05), 'd', JSON.stringify(ops)); });
+
+// A blueprint draws door leaves like little walls. A folding door folded part way out, a door standing part open and a bold stroke of
+// lettering beside a door's swing must not come out as walls at a slant.
+const slanted = got => got.walls.filter(w => { const a = ((Math.atan2(w.b[1] - w.a[1], w.b[0] - w.a[0]) * 180 / Math.PI) % 90 + 90) % 90; return a > 3 && a < 87; }).map(w => [w.a.map(Math.round), w.b.map(Math.round)]);
+for (const side of [1, -1]) test(`a folding door's two leaves on a blueprint are not walls (folded ${side > 0 ? 'down' : 'up'})`, () => {
+  const H = { ...HOUSE, walls: HOUSE.walls.map(w => w.a[1] === 4.6 ? { ...w, ops: [[1.5, 2.6, 'f', 0, side]] } : w) }, h = house('blueprint', { house: H }), got = R.read(h.sheet);
+  assert.deepEqual(slanted(got), []); check(got, h.truth, h.sheet.width); checkOps(got, h.truth, h.sheet.width);
+});
+for (const open of [30, 60]) test(`doors standing ${open} degrees open on a blueprint leave no leaf as a wall`, () => {
+  const H = { ...HOUSE, walls: HOUSE.walls.map(w => ({ ...w, ops: w.ops.map(o => o[2] === 'd' ? [...o, open] : o) })) }, h = house('blueprint', { house: H }), got = R.read(h.sheet);
+  assert.deepEqual(slanted(got), []); check(got, h.truth, h.sheet.width);
+});
+test('a bold stroke of lettering beside a door\'s swing on a blueprint is not stretched across it as a window', () => {
+  const h = house('blueprint'), s = h.sheet, [x, y] = h.X([5, 5.2]), t = 20 * Math.PI / 180, a = [x + 70, y + 9 + 70 * Math.tan(t)]; // its line runs along the swing to the wall
+  s.line(a[0], a[1], a[0] + Math.cos(t) * 36, a[1] + Math.sin(t) * 36, 14, [232, 240, 250]); const got = R.read(s);
+  assert.deepEqual(slanted(got), []); check(got, h.truth, s.width); checkOps(got, h.truth, s.width);
+});
+// stairs drawn as thin treads 0.25 m apart between two stringers
+const flight = (h, style, xs, y0, y1) => { const s = h.sheet, ink = style === 'blueprint' ? [232, 240, 250] : [20, 20, 20], pen = style === 'blueprint' ? 3 : 2; for (const x of xs) s.line(...h.X([x, y0]), ...h.X([x, y1]), pen, ink); for (const y of [y0, y1]) s.line(...h.X([Math.min(...xs), y]), ...h.X([Math.max(...xs), y]), pen, ink); if (style === 'blueprint') s.blur(1); return s; };
+for (const style of ['solid', 'blueprint', 'double']) test(`walls on one line either side of a flight of stairs, a tread running along it, have no window between (${style})`, () => {
+  const H = { ...HOUSE, walls: [...HOUSE.walls, { a: [10.5, 0], b: [10.5, 1.2], ops: [] }, { a: [10.5, 2.8], b: [10.5, 4], ops: [] }] }, h = house(style, { house: H, extras: false }), s = flight(h, style, Array.from({ length: 11 }, (_, i) => 9.25 + i * 0.25), 1.25, 2.75), got = R.read(s), x = h.X([10.5, 0])[0];
+  check(got, h.truth, s.width); checkOps(got, h.truth, s.width); assert.deepEqual(got.walls.filter(w => Math.abs(w.a[0] - x) < 8 && Math.abs(w.b[0] - x) < 8).flatMap(w => w.ops), []);
+});
+test('a window at the end of a flight of stairs is still a window', () => { for (const style of ['solid', 'blueprint']) { const h = house(style, { extras: false }), s = flight(h, style, Array.from({ length: 7 }, (_, i) => 12 - (i + 1) * 0.28), 5, 6.4); checkOps(R.read(s), h.truth, s.width); } });

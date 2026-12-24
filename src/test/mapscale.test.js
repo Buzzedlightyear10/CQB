@@ -34,3 +34,12 @@ test('one handwritten length with wide gaps round it sets the scale', () => {
   const got = R.read(s), sc = R.findScale({ ...got, width: s.width, height: s.height, words: [{ text: '[2 m', x0: m - 36, x1: m + 36, y0: y - 15, y1: y + 15, vert: false }] }); assert.equal(sc.from, 'read'); near(sc.ppm, h.ppm, 0.04);
 });
 test('feet and inches with worn marks', () => { const ft = t => { const q = R.parseMeasure(t); return q && q.m && q.m.map(v => +(v / 0.3048).toFixed(2)); }; assert.deepEqual(ft('40 -o"'), [40]); assert.deepEqual(ft('34 . 0"'), [34]); assert.deepEqual(ft('16 0° x 16 -0°'), [16, 16]); assert.deepEqual(ft('12-0" x 11 @°'), [12, 11]); assert.deepEqual(ft('13-6" x 21-0"'), [13.5, 21]); assert.equal(R.parseMeasure('FLOOR 2'), null); });
+test('feet and inches misread by the text reader', () => { const ft = t => { const q = R.parseMeasure(t); return q && q.m && q.m.map(v => +(v / 0.3048).toFixed(2)); };
+  assert.deepEqual(ft('12°40" x 14 0°'), [12, 14]); assert.deepEqual(ft("12'45\""), [12.42]); // the dash read as a 4: there are never 40 inches
+  assert.deepEqual(ft('130" x 21"-0'), [13, 21]); assert.deepEqual(ft('21"-0'), [21]); // the foot mark read as an inch mark
+  assert.deepEqual(ft('12407 x 14-0"'), [12, 14]); assert.deepEqual(ft('1240 x 14-0"'), [12, 14]); // beside feet and inches, a run of digits is feet and inches with the marks misread
+  assert.equal(R.parseMeasure("12'-40\""), null); assert.equal(R.parseMeasure("12'60\""), null); // inches of 12 or more are never a length
+  assert.deepEqual(ft('36" x 6\'-8"'), [3, 6.67]); assert.deepEqual(ft("12'-10\" x 11'-11\""), [12.83, 11.92]); // real inches stay
+  assert.deepEqual(R.parseMeasure('12407').n, [12407]); assert.deepEqual(R.parseMeasure('3600 x 4200').n, [3600, 4200]); near(R.parseMeasure('12407 mm').m[0], 12.407); near(R.parseMeasure('130"').m[0], 3.302); assert.equal(R.parseMeasure('2"-4"'), null); // and so do numbers with no feet beside them
+});
+test('room sizes in feet read through the text reader set the scale', () => { const h = house('solid', { extras: false }), w = [word('15°49" x 14 5°', ...h.X([2.5, 2.3])), word('22447 x 12-6"', ...h.X([8.5, 2])), word('224" x 12"-6', ...h.X([8.5, 6]))], q = scale(h, w); assert.equal(q.from, 'read'); near(q.ppm, 80, 0.03); });
