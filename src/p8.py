@@ -172,7 +172,7 @@ P8 = [
             {"k": "o", "n": "B", "col": "y", "p": [[0, 400, 255, 180], [0.8, 400, 255, 180], [1.5, 250, 222, -90], [2.5, 250, 222, -90], [3.1, 350, 258, 180]]},
             {"k": "h", "p": [[0, 180, 80, 60]], "unseen": [[0, 4.9]], "seen": [[4.9, 99]]}],
           "bubbles": [[3.1, 3.6, 380, 280, "Ready", "y"], [3.6, 4.0, 380, 280, "Standby", "y"], [4.0, 4.4, 250, 262, "Breach!", "r"]],
-          "shots": [[5.0, 200, 120, 180, 80]],
+          "shots": [[5.0, 200, 120, 180, 80]], "blasts": [[0.31, 1.0, 1.84, 3.85]],
           "caps": [[0, 1.5, "Team offset from the door"], [1.5, 3.1, "Breacher sets and steps clear"], [3.1, 4.0, "Ready. Standby."], [4.0, 9, "Breach: the team enters at once"]]},
     "n": "Watch the sequence in motion. The team stands offset from the door, out of the line of any blast or fire through it. The breacher sets the breach and steps clear. Ready. Standby. Breach. The team enters instantly, using the seconds of shock the breach creates. The breacher then becomes rear security or joins the clearance as briefed."},
    {"d": "cards", "h": "When things go wrong",
