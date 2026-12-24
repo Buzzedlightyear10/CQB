@@ -852,6 +852,7 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     const ground = new T.Mesh(planeM(320, 320), M.ground); ground.rotation.x = -Math.PI / 2; ground.position.y = isM3 && S.gy !== undefined ? S.gy : isM3 && S.basement ? -FLOOR_H - 0.01 : -0.001; if (isM3 && S.noGround) ground.visible = false; ground.receiveShadow = true; sc.add(ground);
     const grid = new T.GridHelper(80, 80, 0x3A4D52, 0x22333A); grid.position.y = ground.position.y + 0.003; grid.material.transparent = true; grid.material.opacity = 0.45; sc.add(grid);
     const info = isM3 ? buildM3(root, S, dyn) : buildPlan(root, S);
+    if (!isM3 && S.blasts) addMarks(root, { blasts: S.blasts }, dyn); // a breach on a plan scene: flash at the door, in metres like the 3D scenes
     const sceneLabels = []; root.traverse(o => { if (o.isSprite && o.userData.lab) sceneLabels.push(o); });
     const solids = []; root.traverse(o => { if (o.isMesh && (!o.material.transparent || (o.userData && o.userData.wall))) solids.push(o); });
     const night = info.night;

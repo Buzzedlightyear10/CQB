@@ -1025,6 +1025,21 @@ def build_scene(rec, res=(1280, 800), samples=8):
         ld = bpy.data.lights.new('flash', 'POINT'); ld.energy = 0; ld.color = (1, 0.8, 0.45); ld.shadow_soft_size = 0.05
         fl = bpy.data.objects.new('flash', ld); C.coll.objects.link(fl)
         C.shots.append((s, tr, fl))
+    # breaching blasts: [x, y, z, t] in the 3D view's metres (y up), as three3d.js reads them
+    C.blasts = []
+    for b in S.get('blasts', []):
+        at = Vector((b[0], -b[2], b[1])); parts = []
+        mb = MB(); mb.sphere((0, 0, 0), 1.0, mat_glow('blastfire', (1.0, 0.42, 0.1), 3.5, 0.9)); fire = mb.to_object('blast', coll=C.coll, smooth=True, shadow=False)
+        fire.location = at; fire.scale = (1e-4,) * 3
+        rnd = __import__('random').Random(7)
+        for k in range(9):   # smoke and dust thrown out of the doorway, thinning over two seconds
+            mb = MB(); mb.sphere((0, 0, 0), 1.0, mat_glow('blastsmoke', (0.36, 0.34, 0.31), 1.0, 0.85))   # flat, see-through dust
+            ob = mb.to_object('blastsmoke', coll=C.coll, smooth=True, shadow=False); ob.scale = (1e-4,) * 3
+            d = Vector((rnd.uniform(-1, 1), rnd.uniform(-1, 1), rnd.uniform(-0.2, 0.9))).normalized()
+            parts.append((ob, d, rnd.uniform(0.16, 0.3), rnd.uniform(0.5, 1.0)))
+        ld = bpy.data.lights.new('blastlight', 'POINT'); ld.energy = 0; ld.color = (1, 0.62, 0.3); ld.shadow_soft_size = 0.3
+        lo = bpy.data.objects.new('blastlight', ld); C.coll.objects.link(lo); lo.location = at
+        C.blasts.append((b[3], at, fire, parts, lo))
     # wall BVH for lasers
     # lighting
     setup_world(sc, night)
@@ -1338,6 +1353,19 @@ def cqb_pose(scene, depsgraph=None):
         k = min(1, (t - t1) / 0.12); e = a.lerp(b, k); d = e - a
         tr.location = a; tr.rotation_euler = d.to_track_quat('X', 'Z').to_euler(); tr.scale = (max(1e-4, d.length), 1, 1)
         fl.location = a; fl.data.energy = 600 * (1 - (t - t1) / 0.3)
+    for t0, at, fire, parts, lo in getattr(C, 'blasts', []):
+        u = t - t0
+        if u < 0 or u > 2.4:
+            fire.scale = (1e-4,) * 3; lo.data.energy = 0
+            for ob, *_ in parts: ob.scale = (1e-4,) * 3
+            continue
+        f = min(1.0, u / 0.35)   # fireball: a fast flash that swells and burns out in a third of a second
+        r = 0.15 + 0.7 * (1 - (1 - f) ** 3); fire.scale = (r,) * 3 if u < 0.35 else (1e-4,) * 3
+        fire.color[3] = 1 - f; lo.data.energy = 2500 * max(0.0, 1 - u / 0.25)
+        for ob, d, sz, sp in parts:
+            g = min(1.0, u / 2.4); e = 1 - (1 - g) ** 2
+            ob.location = at + d * sp * e + Vector((0, 0, 0.35 * e)); ob.scale = (sz * (0.5 + 1.0 * e),) * 3
+            ob.color[3] = max(0.0, 1 - g) * min(1.0, u / 0.1)
     for ob, rng in C.timed:
         vis = rng[0] <= t < rng[1]; ob.scale = (1, 1, 1) if vis else (1e-4,) * 3
 
