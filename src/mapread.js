@@ -314,7 +314,10 @@
       swing(s, p, e, th, slack, sketch) {
         const u = dirOf(s), g = e - p; let best = null; const leafAt = (cx, cy, r, side) => { let b = 0; for (let o = -3; o <= 3; o++) { let n = 0, m = 0; for (let k = 0.3; k < 0.95; k += 0.05) { m++; if (at(pale, cx + u[0] * o - u[1] * r * k * side, cy + u[1] * o + u[0] * r * k * side, 1)) n++; } b = Math.max(b, n / m); } return b; };
         const tryArc = (hp, dir, rad) => { for (const side of [1, -1]) for (const o of [0, side * th / 2, -side * th / 2]) if (sketch || o * side >= 0 || rad > th * 3) /* a small leaf hinged on the far face would hardly leave the wall: a window sill passes for its swing */ for (const k of [0.86, 0.93, 1, 1.07, 1.14]) { const r = rad * k, cx = s.a[0] + u[0] * hp - u[1] * o, cy = s.a[1] + u[1] * hp + u[0] * o; let n = 0, m = 0, busy = 0; for (let a = 14; a <= 80; a += 3) { const c = Math.cos(a * D2R) * r * dir, d = Math.sin(a * D2R) * r * side, x = cx + u[0] * c - u[1] * d, y = cy + u[1] * c + u[0] * d; if (Math.abs(d + o) < th * 0.6 + 2) continue; m++; if (!at(pale, x, y, slack) || at(wall, x, y, 0)) continue; n++; const G = slack * 2 + 3, ex = c / r * G, ey = d / r * G; for (const g of [1, -1]) if (at(pale, x + g * (u[0] * ex - u[1] * ey), y + g * (u[1] * ex + u[0] * ey), 0)) busy += 0.5; } const q = (n - busy * 0.45) / m; if (m > 6 && q > 0.66 && (!best || q > best.q)) best = { q, arc: n / m, leaf: leafAt(cx, cy, r, side), side, hinge: hp === p ? 0 : 1 }; } };
-        tryArc(p, 1, g); tryArc(e, -1, g); if (best) return best; tryArc(p, 1, g / 2); const L = best; best = null; tryArc(e, -1, g / 2); return L && best ? { q: best.q, arc: Math.min(L.arc, best.arc), leaf: Math.min(L.leaf, best.leaf), side: L.side, hinge: 0, pair: true } : null;
+        tryArc(p, 1, g); tryArc(e, -1, g); if (best) return best; tryArc(p, 1, g / 2); const L = best; best = null; tryArc(e, -1, g / 2);
+        // Two borderline arcs can be the same patch of clutter sampled
+        // from opposite jambs. Require at least one clean sweep in print.
+        return L && best ? { weakPair: !sketch && Math.max(L.q, best.q) < 0.75, q: best.q, arc: Math.min(L.arc, best.arc), leaf: Math.min(L.leaf, best.leaf), side: L.side, hinge: 0, pair: true } : null;
       },
       // glazing: thin lines running along the gap, inside the wall's thickness
       glass(s, p, e, th) {
@@ -377,10 +380,21 @@
       // A flight of stairs: the line along the gap is one of a row of evenly spaced lines like it, further apart than a window's panes,
       // running on to both sides and ending where the gap does, as treads end at the flight's sides. A window at the end of a flight has
       // treads on one side only, and a tiled floor's lines run on past the walls.
-      treads(s, p, e, th) {
-        const u = dirOf(s), R = Math.round(th * 6), lines = d => { const x = s.a[0] + u[0] * d, y = s.a[1] + u[1] * d, c = []; let from = null; for (let o = -R; o <= R + 1; o++) { const v = o <= R && at(pale, x - u[1] * o, y + u[0] * o, 0); if (v && from === null) from = o; if (!v && from !== null) { if (o - from <= th * 0.6) c.push((from + o - 1) / 2); from = null; } } return c; };
+      treads(s, p, e, th, swingSide = 0) {
+        const u = dirOf(s), R = Math.round(swingSide ? e - p : th * 6), lines = d => { const x = s.a[0] + u[0] * d, y = s.a[1] + u[1] * d, c = []; let from = null; for (let o = -R; o <= R + 1; o++) { const v = o <= R && at(pale, x - u[1] * o, y + u[0] * o, 0); if (v && from === null) from = o; if (!v && from !== null) { if (o - from <= th * 0.6) c.push((from + o - 1) / 2); from = null; } } return c; };
         const C = [0.25, 0.4, 0.55, 0.7].map(k => lines(p + (e - p) * k)), L = C.flat().reduce((L, c) => (C.filter(q => q.some(v => Math.abs(v - c) <= 2)).length >= 3 && !L.some(v => Math.abs(v - c) <= 2) && L.push(c), L), []) /* in three places of four: a line drawn along the flight crosses one */, c0 = L.reduce((b, c) => Math.abs(c) < Math.abs(b) ? c : b, 1e9); if (Math.abs(c0) > th * 0.75) return false; /* the line the gap was taken for glass by */
-        const side = k => L.filter(c => (c - c0) * k > th * 0.5).map(c => Math.abs(c - c0)).sort((a, b) => a - b), A = side(-1), B = side(1); if (A.length < 2 || B.length < 2) return false;
+        const side = k => L.filter(c => (c - c0) * k > th * 0.5).map(c => Math.abs(c - c0)).sort((a, b) => a - b), A = side(-1), B = side(1); // At the end of a flight all the treads lie on the swing side.
+        // The first four should be evenly spaced inside the swept area.
+        if (swingSide) {
+          const steps = swingSide > 0 ? B : A;
+          if (steps.length < 4) return false;
+          // A leader can add a stroke between consecutive treads.
+          return steps.slice(3).some(d => {
+            const pitch = d / 4;
+            return pitch >= th * 0.8 && [1, 2, 3].every(i => steps.some(v => Math.abs(v - pitch * i) < pitch * 0.3));
+          });
+        }
+        if (A.length < 2 || B.length < 2) return false;
         const st = [A[0], A[1] - A[0], B[0], B[1] - B[0]], m = st.reduce((a, b) => a + b) / 4; if (m < th * 0.8 || m > th * 4 || st.some(v => Math.abs(v - m) > m * 0.25)) return false;
         const out = [lines(p - th * 1.5), lines(e + th * 1.5)], nb = [c0 - A[0], c0 - A[1], c0 + B[0], c0 + B[1]]; return nb.filter(c => out.some(q => q.some(v => Math.abs(v - c) <= 2))).length <= 1;
       },
@@ -493,7 +507,7 @@
     };
     // A swing spanning many wall thicknesses needs a clear arc. Otherwise
     // unrelated linework can connect distant walls across open space.
-    const kindOf = (s, p, e) => { const g = e - p, got = g < size * 0.22 && probe.swing(s, p, e, pt, slack, line), sw = got && (line || wallShade || g <= th * 10 || got.q >= 0.85) && (!good || (got.q >= good && got.leaf > 0.6)) ? got : null, tq = line ? null : probe.threshold(s, p, e, th), glazed = !line && probe.panes(s, p, e, tq.ww > 0 ? Math.min(th, tq.ww) : th) > 0.72, /* look for panes within this wall's own faces */ bare = !line && sw && (sw.pair ? sw.leaf < 0.95 || g < th * 4.2 : g < th * (sw.leaf < 0.4 ? 3.2 : 1.8)) && probe.glass(s, p, e, th) > 0.85; /* a line right across the gap, and no full leaf or no room for one */ if (wallShade && sw && !line && colouredFrame(s, p, e)) return { k: 'w' }; if (sw && !bare && (!glazed || (sw.arc > 0.93 && sw.leaf > 0.75))) { leafs.push({ s: { a: s.a.slice(), b: s.b.slice() }, p, e, sw }); Q.push(sw.q); return Object.assign({ k: 'd' }, sw.pair ? { pair: 1 } : { hinge: sw.hinge }, { side: sw.side }); } if (!glazed && !line && !swings && g >= th * 1.5 && g <= th * 9 && tq.f > 0.8 && g >= tq.ww * 1.8) { leafless++; return { k: 'd', hinge: 0, side: tq.side }; } /* only where doors are not drawn with their swings: there one line across is glass */ if (glazed || (!line && probe.glass(s, p, e, th) > 0.85)) { if (!line && (g <= th * 1.5 || (g <= th * 3 && bareMax(s, p, e) <= th * 1.5))) return { k: 'x' }; /* lines across a sliver no wider than the wall are the drafting, not a window: close it */ if (!line && probe.treads(s, p, e, th)) return null; /* a tread of a flight of stairs is no window, and the walls either side of the flight are not one wall */ const pa = line ? null : probe.pattern(s, p, e, th); if (pa && pa.band > 0.85) return { k: 'x' }; /* the wall goes on, only drawn thinner */ if (pa && g > th * 12 && !pa.mull && pa.inner < 0.3) return { k: 'g' }; /* plain lines along the faces of a gap wider than any window, with no frame, mullion or glass between: a garage door, and nobody can be kept out by it */ return { k: 'w' }; } return g < limG ? { k: 'g' } : null; };
+    const kindOf = (s, p, e) => { const g = e - p, got = g < size * 0.22 && probe.swing(s, p, e, pt, slack, line), sw = got && (line || wallShade || g <= th * 10 || got.q >= 0.85) && (!good || (got.q >= good && got.leaf > 0.6)) ? got : null, tq = line ? null : probe.threshold(s, p, e, th), glazed = !line && probe.panes(s, p, e, tq.ww > 0 ? Math.min(th, tq.ww) : th) > 0.72, /* look for panes within this wall's own faces */ bare = !line && sw && (sw.pair ? sw.leaf < 0.95 || g < th * 4.2 : g < th * (sw.leaf < 0.4 ? 3.2 : 1.8)) && probe.glass(s, p, e, th) > 0.85; /* a line right across the gap, and no full leaf or no room for one */ if (wallShade && sw && !line && colouredFrame(s, p, e)) return { k: 'w' }; if (sw && !bare && (!glazed || (sw.arc > 0.93 && sw.leaf > 0.75))) { leafs.push({ s: { a: s.a.slice(), b: s.b.slice() }, p, e, sw }); Q.push(sw.q); return Object.assign({ k: 'd' }, sw.pair ? (sw.weakPair ? { pair: 1, weakPair: true } : { pair: 1 }) : { hinge: sw.hinge }, { side: sw.side }); } if (!glazed && !line && !swings && g >= th * 1.5 && g <= th * 9 && tq.f > 0.8 && g >= tq.ww * 1.8) { leafless++; return { k: 'd', hinge: 0, side: tq.side }; } /* only where doors are not drawn with their swings: there one line across is glass */ if (glazed || (!line && probe.glass(s, p, e, th) > 0.85)) { if (!line && (g <= th * 1.5 || (g <= th * 3 && bareMax(s, p, e) <= th * 1.5))) return { k: 'x' }; /* lines across a sliver no wider than the wall are the drafting, not a window: close it */ if (!line && probe.treads(s, p, e, th)) return null; /* a tread of a flight of stairs is no window, and the walls either side of the flight are not one wall */ const pa = line ? null : probe.pattern(s, p, e, th); if (pa && pa.band > 0.85) return { k: 'x' }; /* the wall goes on, only drawn thinner */ if (pa && g > th * 12 && !pa.mull && pa.inner < 0.3) return { k: 'g' }; /* plain lines along the faces of a gap wider than any window, with no frame, mullion or glass between: a garage door, and nobody can be kept out by it */ return { k: 'w' }; } return g < limG ? { k: 'g' } : null; };
     // the part of a gap with no wall in it: a door right beside a corner leaves a stub too short to be found as a wall of its own
     // the longest stretch along the wall's middle with no wall in it
     const bareMax = (s, p, e) => { const u = dirOf(s); let best = 0, r = p; for (let d = p; d <= e + 1; d++) { const x = Math.round(s.a[0] + u[0] * d), y = Math.round(s.a[1] + u[1] * d); if (d > e || (x >= 0 && y >= 0 && x < W && y < H && wallPix[y * W + x])) { best = Math.max(best, d - r); r = d + 1; } } return best; };
@@ -599,6 +613,13 @@
         }
         return true;
       }));
+    }
+    // Leave landings and doubtful pairs open only after testing for a
+    // solid threshold. A continuous wall must not become a passage.
+    if (!line) for (const s of S) for (const o of ops.get(s) || []) {
+      if (o.k === 'd' && (o.weakPair || (!o.pair && probe.treads(s, o.s, o.e, th, o.side)))) {
+        o.k = 'g'; delete o.side; delete o.hinge; delete o.pair; delete o.weakPair;
+      }
     }
     // Drawings side by side on one sheet: a wall never runs on across the paper between them. An opening that spans the gutter
     // between two drawings, with its two ends in different ones, is that paper: the wall stops either side of it.

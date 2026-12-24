@@ -202,14 +202,17 @@ test('read as one sheet, two plans side by side keep their walls apart: none run
 test('titles say which drawings are floors and in what order', () => { const B = [{ x0: 0, y0: 0, x1: 400, y1: 300 }, { x0: 500, y0: 0, x1: 900, y1: 300 }, { x0: 0, y0: 500, x1: 400, y1: 800 }], w = (text, x, y) => ({ text, x0: x, y0: y, x1: x + 60, y1: y + 14 }), t = R.titles(B, [w('SECOND', 100, 320), w('FLOOR', 170, 320), w('PLAN', 240, 320), w('FIRST', 600, 320), w('FLOOR', 670, 320), w('PLAN', 740, 320), w('FRONT', 100, 820), w('ELEVATION', 180, 820)], 1000); assert.deepEqual(t.map(q => q.level), [2, 1, null]); });
 test('a side view is told from a floor plan by its heights', () => { const w = (v, y) => ({ text: v, x0: 10, x1: 60, y0: y, y1: y + 12 }); assert.ok(R.sideView([w('32,650', 100), w('30,000', 285), w('27,600', 455), w('25,500', 600), w('22,500', 810), w('19,500', 1020), w('16,500', 1230)])); assert.ok(!R.sideView([w('3,300', 50), w('3,300', 120), w('4,300', 190), w('4,000', 260), w('4,000', 330), w('4,300', 400), w('3,300', 470), w('29,800', 260)])); });
 // windows as many house plans draw them: faint glass lines in the wall and a thin sill, turned in at its ends, just outside
-function sills(kind, sill) {
+function sills(kind, sill, sweep = Math.PI / 2) {
   const s = new Sheet(1000, 800), K = [70, 70, 70], F = [205, 205, 205], G = [150, 150, 150], T = 8, wall = (a, b, c, d) => s.line(a, b, c, d, T, K), gaps = [[260, 296], [420, 455], [640, 665]];
   wall(100, 100, 100, 700); wall(900, 100, 900, 700); wall(100, 700, 900, 700); let x = 100; for (const [p, q] of gaps) { wall(x, 100, p, 100); x = q; } wall(x, 100, 900, 100); wall(500, 100, 500, 420); wall(500, 456, 500, 700);
-  for (const [p, q] of gaps) if (kind === 'window') { for (const y of [97, 100, 103]) s.line(p, y, q, y, 1, F); { const y = 100 - sill, w = 2.5; s.line(p - 3, y, q + 3, y, w, G); s.line(p - 3, y, p - 3, y + 5, 1.5, G); s.line(q + 3, y, q + 3, y + 5, 1.5, G); } } else { const r = (q - p) / 2; s.line(p, 104, p, 104 + r, 1.5, G); s.line(q, 104, q, 104 + r, 1.5, G); s.arc(p, 104, r, 0, Math.PI / 2, 1.5, G); s.arc(q, 104, r, Math.PI / 2, Math.PI, 1.5, G); }
+  for (const [p, q] of gaps) if (kind === 'window') { for (const y of [97, 100, 103]) s.line(p, y, q, y, 1, F); { const y = 100 - sill, w = 2.5; s.line(p - 3, y, q + 3, y, w, G); s.line(p - 3, y, p - 3, y + 5, 1.5, G); s.line(q + 3, y, q + 3, y + 5, 1.5, G); } } else { const r = (q - p) / 2; s.line(p, 104, p, 104 + r, 1.5, G); s.line(q, 104, q, 104 + r, 1.5, G); s.arc(p, 104, r, 0, sweep, 1.5, G); s.arc(q, 104, r, Math.PI - sweep, Math.PI, 1.5, G); }
   s.line(500, 456, 536, 456, 1.5, G); s.arc(500, 456, 36, -Math.PI / 2, 0, 1.5, G);
   return R.read(s).walls.filter(w => Math.abs(w.a[1] - 100) < 6 && Math.abs(w.b[1] - 100) < 6).flatMap(w => w.ops.map(o => o.k)).join('');
 }
 test('a window with a sill outside the wall is not a pair of doors', () => { for (const d of [9, 10, 11, 12]) assert.equal(sills('window', d), 'www', `sill ${d} px out`); });
+test('two short curves that stop well before the leaves do not establish double doors', () => {
+  assert.equal(sills('door', 0, 0.8), 'ggg');
+});
 test('small double doors are still doors', () => assert.equal(sills('door'), 'ddd'));
 
 // Hollow walls drawn as two faces: the outer ones about twice as thick as the inner ones, as on a printed plan.
@@ -310,4 +313,16 @@ test('aligned wall fragments survive repeated larger scan defects', () => {
   const got = R.read(sheet);
   check(got, truth, sheet.width);
   checkOps(got, truth, sheet.width);
+});
+
+test('evenly spaced treads inside a swing leave a landing open, a single leader does not', () => {
+  for (const count of [1, 4]) {
+    const h = house('solid', { extras: false });
+    for (let i = 0; i <= count; i++) {
+      const y = 8 - i * 0.18;
+      h.sheet.line(...h.X([5.5, y]), ...h.X([6.5, y]), 1, [100, 100, 100]);
+    }
+    const bottom = R.read(h.sheet).walls.find(w => Math.abs(w.a[1] - h.X([0, 8])[1]) < 5 && Math.abs(w.b[1] - w.a[1]) < 5);
+    assert.deepEqual(bottom.ops.map(o => o.k), [count === 1 ? 'd' : 'g']);
+  }
 });
