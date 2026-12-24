@@ -528,6 +528,36 @@
       }));
     }
     S = tidy(S, ops, { size, th, line, R0, W, H });
+    // Low resolution reverse prints can merge a sash with the wall during
+    // thickening. Look back at the unfilled ink for a narrow dark channel
+    // between bright rails, bounded by solid wall at both jambs.
+    if (ink.dark && !line && th >= 5) for (const s of S) {
+      const L = Math.floor(segLen(s)), [ux, uy] = dirOf(s);
+      if (L < th * 6) continue;
+      const profile = new Uint8Array(L), openings = ops.get(s) || [];
+      for (let i = 0; i < L; i++) {
+        let left = 0, gap = 0, right = 0;
+        for (let j = -Math.round(th); j <= th; j++) {
+          const x = Math.round(s.a[0] + ux*i - uy*j), y = Math.round(s.a[1] + uy*i + ux*j);
+          if (x >= 0 && y >= 0 && x < W && y < H && ink.pale[y*W+x]) {
+            if (!gap) left++;
+            else if (++right >= th*0.2 && gap >= th*0.18 && gap <= th*0.65 &&
+              Math.abs(j-right-gap/2) < th*0.65 && left >= th*0.2) profile[i] = 1;
+          } else if (left && !right) gap++;
+        }
+        if (!profile[i] && left >= th*0.85) profile[i] = 2;
+      }
+      for (let i = 0; i < L; i++) {
+        if (profile[i] !== 1) continue;
+        let end = i, hits = 1;
+        for (let t = i+1; t < L && t-end <= th; t++) if (profile[t] === 1) { end = t; hits++; }
+        const jamb = j => j >= 0 && j+th <= L && profile.slice(j,j+th).filter(v => v === 2).length > th*0.65;
+        if (end-i > th*5 && hits > (end-i)*0.7 && jamb(i-th) && jamb(end+1) &&
+          !openings.some(o => o.s < end+th && o.e > i-th)) openings.push({ s:i, e:end, k:'w' });
+        i = end;
+      }
+      openings.sort((a,b) => a.s-b.s);
+    }
     // On shaded plans isolate dark furniture outlines from the floor finish.
     if (wallShade) {
       const dark = new Uint8Array(W * H), d = img.data;
@@ -720,9 +750,12 @@
     });
     const ok = candidates.filter(q => bath.some(b => far(b, mid(q)) < 2.6) || candidates.some(o => o !== q && o.kind !== q.kind && far(mid(o), mid(q)) < 2.6)), sure = candidates.filter(q => ok.includes(q) || (q.kind === 'basin' && ok.some(o => far(mid(o), mid(q)) < 3)));
     // The cistern at the back of a WC can look like a second, narrow basin.
-    return sure.filter(q => q.kind !== 'basin' || !sure.some(t =>
-      t.kind === 'toilet' && t.near === q.near && far(mid(q), mid(t)) < 0.4)).map(q => { const m = ppm * 0.04; let { x0, y0, x1, y1 } = q.p; if (q.kind === 'bath') { x0 -= m; y0 -= m; x1 += m; y1 += m; } else { const g = Math.max(0, (q.d - (q.near === 'n' || q.near === 's' ? q.p.h : q.p.w) / ppm / 2 - 0.08)) * ppm, wide = q.kind === 'toilet' ? 0.4 : 0.5, v = q.near === 'n' || q.near === 's', grow = Math.max(0, (wide * ppm - (v ? q.p.w : q.p.h)) / 2); if (v) { x0 -= grow; x1 += grow; } else { y0 -= grow; y1 += grow; } if (q.near === 'n') y0 -= g; if (q.near === 's') y1 += g; if (q.near === 'w') x0 -= g; if (q.near === 'e') x1 += g; }
+    const fittedFixtures = sure.map(q => { const m = ppm * 0.04; let { x0, y0, x1, y1 } = q.p; if (q.kind === 'bath') { x0 -= m; y0 -= m; x1 += m; y1 += m; } else { const g = Math.max(0, (q.d - (q.near === 'n' || q.near === 's' ? q.p.h : q.p.w) / ppm / 2 - 0.08)) * ppm, wide = q.kind === 'toilet' ? 0.4 : 0.5, v = q.near === 'n' || q.near === 's', grow = Math.max(0, (wide * ppm - (v ? q.p.w : q.p.h)) / 2); if (v) { x0 -= grow; x1 += grow; } else { y0 -= grow; y1 += grow; } if (q.near === 'n') y0 -= g; if (q.near === 's') y1 += g; if (q.near === 'w') x0 -= g; if (q.near === 'e') x1 += g; }
       return { x: Math.round(x0), y: Math.round(y0), w: Math.round(x1 - x0), h: Math.round(y1 - y0), kind: q.kind, face: { n: 's', s: 'n', e: 'w', w: 'e' }[q.near] }; });
+    return fittedFixtures.filter(q => q.kind !== 'basin' || !fittedFixtures.some(t =>
+      t.kind === 'toilet' && t.face === q.face &&
+      Math.min(q.x+q.w, t.x+t.w)-Math.max(q.x,t.x) > q.w*0.45 &&
+      Math.min(q.y+q.h, t.y+t.h)-Math.max(q.y,t.y) > q.h*0.45));
   }
   // with the fixtures put in, whatever else was read in their place goes; a worktop under a basin stays
   function fitted(o) { const X = fixtures(o), cut = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)), F = furniture(o); return [...F.filter(q => !X.some(x => x.kind === 'basin' ? cut(q, x) > q.w * q.h * 0.6 : cut(q, x) > Math.min(q.w * q.h, x.w * x.h) * 0.3)).map(q => X.some(x => x.kind === 'basin' && cut(q, x) > x.w * x.h * 0.4) ? { ...q, kind: 'box' } : q), ...X]; }
@@ -819,8 +852,81 @@
         const w = Math.max(...row.map(a => a.x1)) - x, h = Math.max(...row.map(a => a.y1)) - y;
         const sides = near(x, y, x + w, y + h);
         const back = (horizontal ? ['n','s'] : ['w','e']).find(k => sides[k]);
-        if (!back || pieces.some(a => a.x < x+w && a.x+a.w > x && a.y < y+h && a.y+a.h > y)) continue;
+        if (!back || keep.some(t => hyp(Math.max(x-t.c[0],t.c[0]-x-w,0), Math.max(y-t.c[1],t.c[1]-y-h,0)) < t.g*0.42) ||
+          pieces.some(a => a.x < x+w && a.x+a.w > x && a.y < y+h && a.y+a.h > y)) continue;
         pieces.push({ x, y, w, h, kind: 'sofa', face: { n:'s', s:'n', w:'e', e:'w' }[back] });
+      }
+    }
+    // A range drawn in plan has four round burners on a square grid.
+    // Only reinterpret a wall-backed rectangle, never add a freestanding item.
+    const hasRange = p => {
+      const pad = Math.ceil(ppm * 0.12), x = p.x - pad, y = p.y - pad, w = p.w + 2 * pad, h = p.h + 2 * pad;
+      if (x < 0 || y < 0 || x+w > W || y+h > H) return false;
+      const patch = new Uint8Array(w*h);
+      for (let j = 0; j < h; j++) patch.set((ink.pale || ink).subarray((y+j)*W+x, (y+j)*W+x+w), j*w);
+      const rings = parts(patch, w, h, 0).list.filter(a => a && a.x0 && a.y0 && a.x1 < w-1 && a.y1 < h-1 &&
+        a.w >= ppm*0.12 && a.w <= ppm*0.3 && Math.abs(a.w-a.h) < ppm*0.05 &&
+        a.n > a.w*a.h*0.55 && a.n < a.w*a.h*0.93);
+      return rings.some(a => rings.some(b => {
+        const dx = b.x0-a.x0, dy = b.y0-a.y0;
+        if (dx < ppm*0.23 || dx > ppm*0.52 || Math.abs(dx-dy) > ppm*0.07) return false;
+        return [a,b].every((r,i) => rings.some(t => hyp(t.x0-r.x0, t.y0-(i ? a : b).y0) < ppm*0.06));
+      }));
+    };
+    for (const p of pieces) if ((p.kind === 'sofa' || p.kind === 'cupboard') && hasRange(p)) p.kind = 'worktop';
+
+    // On shaded plans an L counter shares two walls. Follow its thin
+    // inside edges from their common corner. Both legs need a compact
+    // dark fitting with clear counter space on either side.
+    if (ink.rendered && ppm >= 20 && ppm < Math.max(W,H)/2) {
+      const leg = (x, y, dx, dy, nx, ny, depth) => {
+        const at = (mask, i, j) => {
+          const a = x + dx*i + nx*j, b = y + dy*i + ny*j;
+          return a >= 0 && b >= 0 && a < W && b < H && mask[b*W+a];
+        };
+        let last = 0, dark = 0, clear = 0;
+        for (let i = 0; i < ppm*3.5 && i-last < ppm*0.08; i++) {
+          if (at(ink.pale || ink,i,0)) last = i;
+          let hits = 0;
+          for (let j = 3; j < depth-half; j++) hits += at(ink.rendered,i,j) ? 1 : 0;
+          if (hits >= depth*0.12) dark++;
+          if (hits <= depth * 0.06) clear++;
+        }
+        return last > ppm*1.5 && dark > ppm*0.2 && clear > last*0.55 ? last : 0;
+      };
+      for (const v of walls) for (const h of walls) {
+        if (Math.abs(v.a[0]-v.b[0]) > 2 || Math.abs(h.a[1]-h.b[1]) > 2) continue;
+        const X = Math.round(v.a[0]), Y = Math.round(h.a[1]);
+        if (Math.min(Math.abs(v.a[1]-Y), Math.abs(v.b[1]-Y)) > half) continue;
+        const dy = Math.sign(v.a[1]+v.b[1]-2*Y);
+        for (const dx of [-1,1]) {
+          if (Math.max(...[h.a,h.b].map(a => dx*(a[0]-X))) < ppm*2 || segLen(v) < ppm*2) continue;
+          const start = Math.ceil(ppm*0.46), stop = ppm*0.78;
+          let found = false;
+          for (let a = start; !found && a < stop; a++) for (let b = start; b < stop; b++) {
+            const x = X+dx*a, y = Y+dy*b;
+            if (x < 0 || y < 0 || x >= W || y >= H || !(ink.pale || ink)[y*W+x]) continue;
+            let w = leg(x,y,dx,0,0,-dy,b);
+            if (!w) continue;
+            let d = leg(x,y,0,dy,-dx,0,a);
+            if (!d) continue;
+            // The inside stroke can bleed into a perpendicular wall.
+            for (const s of walls) {
+              if (Math.abs(s.a[0]-s.b[0]) < 2 && (s.a[1]-y)*(s.b[1]-y) <= 0 && dx*(s.a[0]-x) > 0)
+                w = Math.min(w, dx*(s.a[0]-x)-half);
+              if (Math.abs(s.a[1]-s.b[1]) < 2 && (s.a[0]-x)*(s.b[0]-x) <= 0 && dy*(s.a[1]-y) > 0)
+                d = Math.min(d, dy*(s.a[1]-y)-half);
+            }
+            if (Math.min(w,d) < ppm) continue;
+            const row = { x: Math.min(x+dx*w,X+dx*half), y: Math.min(y,Y+dy*half), w: w+a-half, h: b-half, face: dy>0?'s':'n', kind:'worktop' };
+            const col = { x: Math.min(x,X+dx*half), y: Math.min(y,y+dy*d), w: a-half, h: d, face: dx>0?'e':'w', kind:'worktop' };
+            if ([row,col].some(q => pieces.some(p => over(q,p)) || keep.some(t =>
+              hyp(Math.max(q.x-t.c[0],t.c[0]-q.x-q.w,0), Math.max(q.y-t.c[1],t.c[1]-q.y-q.h,0)) < t.g*0.4))) continue;
+            pieces.push(row,col);
+            found = true;
+            break;
+          }
+        }
       }
     }
     return pieces.filter(p => p.kind !== 'box' || Math.max(p.w, p.h) >= ppm * 0.65 || room([p.x + p.w / 2, p.y + p.h / 2]));
