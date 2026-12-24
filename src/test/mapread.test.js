@@ -326,3 +326,27 @@ test('evenly spaced treads inside a swing leave a landing open, a single leader 
     assert.deepEqual(bottom.ops.map(o => o.k), [count === 1 ? 'd' : 'g']);
   }
 });
+
+test('crosshatched walls retain the door between their outlines', () => {
+  const sheet = new Sheet(720, 520);
+  function wall(x, y, length, vertical = false) {
+    const stroke = (a, b, c, d, width) => vertical
+      ? sheet.line(x + b, y + a, x + d, y + c, width)
+      : sheet.line(x + a, y + b, x + c, y + d, width);
+    for (const offset of [0, 24]) stroke(0, offset, length, offset, 2);
+    for (let i = 0; i + 24 < length; i += 22) {
+      stroke(i, 0, i + 24, 24, 7);
+      stroke(i, 24, i + 24, 0, 7);
+    }
+  }
+  wall(60, 60, 600);
+  wall(60, 436, 260);
+  wall(400, 436, 260);
+  wall(60, 60, 400, true);
+  wall(636, 60, 400, true);
+  sheet.line(320, 435, 320, 355, 2);
+  sheet.arc(320, 435, 80, -Math.PI / 2, 0);
+  const got = R.read(sheet);
+  assert.equal(got.walls.length, 4);
+  checkOps(got, [{ a: [60, 448], b: [660, 448], ops: [{ s: 260, e: 340, k: 'd' }] }], sheet.width);
+});
