@@ -397,6 +397,20 @@
       for (const p of list) if (p) { const s = Math.min(p.w, p.h), l = Math.max(p.w, p.h); if (s <= nar && l <= size * 0.28) { fill[p.id] = 1; if (l >= s * 2 && l > size * 0.022 && area(p) > s * l * 0.35) marks.push({ x0: p.x0 - hr, y0: p.y0 - hr, x1: p.x1 + hr, y1: p.y1 + hr }); } }
       const hole = new Uint8Array(mask.length); let any = 0; for (let i = 0; i < mask.length; i++) if (fill[lab[i]]) { hole[i] = 1; any = 1; } if (any) { const hd = dist(hole, W, H, 1); for (let i = 0; i < mask.length; i++) if (hd[i] <= hr + 1) mask[i] = 1; }
     }
+    // Pinholes in scanned solid ink make thinning trace a loop around every speck.
+    // Seal only enclosed defects smaller than the pen, leaving the symbol ink intact.
+    if (wm.style === 'solid') {
+      const { lab, list } = parts(mask, W, H, 0), fill = new Uint8Array(list.length);
+      for (const p of list) if (p && p.x0 && p.y0 && p.x1 < W - 1 && p.y1 < H - 1 &&
+        Math.max(p.w, p.h) <= Math.min(wm.tw, th / 3)) fill[p.id] = 1;
+      // Isolated voids may be intentional. Require repeated defects along the walls.
+      let area = 0, holes = 0;
+      for (const v of mask) area += v;
+      for (const v of fill) holes += v;
+      if (holes * 2 * th * th > area) {
+        for (let i = 0; i < mask.length; i++) if (fill[lab[i]]) mask[i] = 1;
+      }
+    }
     const wallPix = mask.slice(), ch = chains(thin(mask, W, H), W).flatMap(c => line ? corners(c, Math.max(5, Math.round(size * 0.008))) : [c]), eps = line ? Math.max(2.5, size * 0.0065) : Math.max(1.8, th * 0.3), trim = Math.round(th);
     let S = []; const arcs = [];
     for (const c of ch) {

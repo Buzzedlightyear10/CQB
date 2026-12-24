@@ -259,3 +259,12 @@ test('a coloured frame across a rendered gap outweighs an adjacent quarter circl
   const bottom = R.read(sheet).walls.find(w => Math.abs(w.a[1] - 770) < 4 && Math.abs(w.b[1] - 770) < 4);
   assert.deepEqual(bottom.ops.map(o => o.k), ['w']);
 });
+
+test('pinholes in scanned wall ink preserve walls and openings', () => {
+  const { sheet, truth } = house('solid');
+  for (let y = 0; y < sheet.height; y += 7) for (let x = 0; x < sheet.width; x += 9)
+    sheet.dot(x, y, [250, 250, 248]);
+  const got = R.read(sheet);
+  check(got, truth, sheet.width);
+  checkOps(got, truth, sheet.width);
+});
