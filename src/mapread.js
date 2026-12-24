@@ -214,6 +214,15 @@
     return n / (W * H);
   }
 
+  // A scan of a book or a loose sheet shows the scanner round the page: a dark band along the picture's edge, touching it, that
+  // reaches nowhere inward. It is not a wall, and on a faint drawing it would outweigh the walls.
+  function unedge(ink, W, H) {
+    const size = Math.max(W, H), z = size * 0.03, { lab, list } = parts(ink, W, H), near = new Float32Array(list.length), touch = new Float32Array(list.length);
+    for (let i = 0; i < ink.length; i++) if (ink[i]) { const x = i % W, y = (i / W) | 0, d = Math.min(x, y, W - 1 - x, H - 1 - y); if (d <= z) near[lab[i]]++; if (d === 0) touch[lab[i]]++; }
+    const off = list.map(p => p && Math.max(p.w, p.h) > size * 0.3 && near[p.id] >= p.n * 0.95 && touch[p.id] >= Math.max(p.w, p.h) * 0.2);
+    for (let i = 0; i < ink.length; i++) if (ink[i] && off[lab[i]]) { ink[i] = 0; if (ink.pale) ink.pale[i] = 0; }
+  }
+
   // ---------- which marks are walls ----------
   const DIM = 1400;
   // the ink without its lettering: bold labels are as thick as walls and would be taken for them
@@ -376,7 +385,7 @@
   // words: lettering already recognised on the drawing, so none of it is taken for wall
   function read(img, { words = [] } = {}) {
     const W = img.width, H = img.height, none = { walls: [], th: 0, style: 'none', axis: 0 }; if (W < 40 || H < 40) return none;
-    const ink = inkOf(img), size = Math.max(W, H); if (unphoto(ink, W, H) > 0.45) return none; /* a photograph, not a drawing */ let cnt = 0; for (const v of ink) cnt += v; if (cnt < size * 0.3 || cnt > W * H * 0.6) return none;
+    const ink = inkOf(img), size = Math.max(W, H); if (unphoto(ink, W, H) > 0.45) return none; /* a photograph, not a drawing */ unedge(ink, W, H); let cnt = 0; for (const v of ink) cnt += v; if (cnt < size * 0.3 || cnt > W * H * 0.6) return none;
     const pen = unlettered(ink, W, H), wi = wallInk(img, ink, W, H), wallShade = wi.shade || 0, wm = wallMask(unlettered(wi, W, H), W, H, pen), line = wm.style === 'line', mask = wm.mask; let th = Math.max(2, wm.th);
     // lettering and other small marks
     if (!line) unword(mask, words, W, H, th);

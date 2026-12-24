@@ -139,6 +139,10 @@ for (const style of ['sketch', 'solid']) for (const soft of [6, 30, 90]) test(`a
 const CORNER = { w: 12, h: 8, walls: [{ a: [0, 0], b: [12, 0], ops: [[2, 3.6, 'w']] }, { a: [12, 0], b: [12, 8], ops: [] }, { a: [0, 8], b: [12, 8], ops: [[5.6, 6.6, 'd', 0, -1]] }, { a: [0, 0], b: [0, 8], ops: [] }, { a: [5, 0], b: [5, 8], ops: [[0.45, 1.35, 'd', 0, 1], [4.4, 5.3, 'd', 0, 1]] }, { a: [0, 4], b: [12, 4], ops: [[7.3, 8.2, 'd', 0, 1]] }] };
 for (const [style, outer] of [['solid', 0.2], ['solid', 0.4], ['blue', 0.2], ['double', 0.2]]) test(`finds doors right beside a corner on a ${style} plan with ${outer} m outer walls`, () => { const h = house(style, { house: CORNER, outer }), got = R.read(h.sheet); check(got, h.truth, h.sheet.width); checkOps(got, h.truth, h.sheet.width); });
 test('ignores a sheet border', () => { const h = house('solid'), s = h.sheet; for (const [a, b, c, d] of [[20, 20, s.width - 20, 20], [20, s.height - 20, s.width - 20, s.height - 20], [20, 20, 20, s.height - 20], [s.width - 20, 20, s.width - 20, s.height - 20]]) s.line(a, b, c, d, 2); check(R.read(s), h.truth, s.width, { extra: 0 }); });
+test('the scanner showing round a crooked page is not a wall, and the sketch on the page is still read', () => {
+  const h = house('sketch'), s = h.sheet, W = s.width, H = s.height; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (y < 14 + x * 0.004 || x > W - 16 - y * 0.005) s.dot(x, y, [118, 118, 120]);
+  check(R.read(s), h.truth, W);
+});
 test('a blank page has no walls', () => assert.deepEqual(R.read(new Sheet(600, 400)).walls, []));
 test('noise has few walls and does not crash', () => { const s = new Sheet(500, 400); for (let i = 0; i < 500 * 400; i++) { const v = s.rnd() * 255; s.data.set([v, v, v], i * 4); } assert.ok(R.read(s).walls.length < 12); });
 test('a very small picture does not crash', () => assert.deepEqual(R.read(new Sheet(5, 4)).walls, []));
