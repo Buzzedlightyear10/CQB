@@ -100,6 +100,14 @@ The second drives a built site in Chromium and needs Playwright. All sample draw
 
 Films are rendered in Blender (5.x) from `scenes3d.json` by `blender/cqb_build.py`, one MP4 per 3D scene (`<lesson>_<scene>.mp4`, 1280×800). Inside Blender: `cqb_build.start_queue([...scene ids...])`. Encode for the web with `process_films.sh` (adjust its paths), then put the results in `../f/`. If a lesson's 3D scene changes, its film has to be rendered again.
 
+The films now in `../f/` were rendered in Unity 6 (URP) instead, from the same `scenes3d.json`, with a modelled soldier and motion-captured movement. `unity/` holds what that needs:
+
+- `Scene/` builds a lesson scene, and `Soldiers/Editor/` places the soldiers, dogs and drones in it and renders the film (`CQBSoldiers.Film("<scene id>", "<out.mp4>")`). Copy both into `Assets/CQB/` of a Unity project.
+- `blender/` makes the soldier and rifle models. `bake_csv.js` exports the walk paths from `motion.js`.
+- `mocap/` holds the motion-capture clips. Their source and terms are in `mocap/CREDITS.md`.
+
+Encode each film for the web with libx264 (`-preset slow -crf 28 -pix_fmt yuv420p -movflags +faststart`), scaled to 1280×800 with no sound.
+
 ## Desktop app
 
 In `desktop/`: build the course with `DESKTOP=1` into `desktop/course/`, then run `npm install` and `node pack.js win32 x64`.
