@@ -110,3 +110,17 @@ test('a shaded counter needs fittings on both legs of its inside corner', () => 
   const items = found(h).list;
   assert.deepEqual(items.filter(p => p.kind === 'worktop').map(p => p.face).sort(), ['s','w'], JSON.stringify(items));
 });
+
+test('rounded outlines on a patio do not create a bathroom', () => {
+  const { sheet, ppm } = washroom(), { width, height } = sheet;
+  const plan = { ...R.read(sheet), width, height, ppm };
+  const roomHints = new Uint8Array(width * height);
+  const count = () => R.furnish({ ...plan, roomHints }).items.filter(q =>
+    ['bath', 'toilet', 'basin'].includes(q.kind)).length;
+  roomHints.fill(6);
+  assert.equal(count(), 3);
+  roomHints.fill(1);
+  assert.equal(count(), 0);
+  roomHints.fill(3);
+  assert.equal(count(), 1);
+});

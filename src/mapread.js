@@ -1369,7 +1369,35 @@
   }
 
   // with the fixtures put in, whatever else was read in their place goes; a worktop under a basin stays
-  function fitted(o) { const X = fixtures(o); addFittings(X, o); const cut = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)), F = furniture(o); return [...F.filter(q => !X.some(x => x.kind === 'basin' ? cut(q, x) > q.w * q.h * 0.6 : cut(q, x) > Math.min(q.w * q.h, x.w * x.h) * 0.3)).map(q => X.some(x => x.kind === 'basin' && cut(q, x) > x.w * x.h * 0.4) ? review({ ...q, kind: q.kind === 'worktop' ? 'worktop' : 'box' }, 0.4) : q), ...X]; }
+  function fitted(o) {
+    const { seg, width, roomHints = seg?.room } = o;
+    const center = q => Math.floor(q.y + q.h / 2) * width + Math.floor(q.x + q.w / 2);
+    const X = fixtures(o).filter(q => {
+      if (!roomHints) return true;
+      const i = center(q), room = roomHints[i];
+      // Patio furniture and kitchen appliances also contain rounded outlines.
+      if (room === 1 || (room === 3 && q.kind !== 'basin')) return false;
+      if (!seg) return true;
+      const id = seg.icon[i];
+      if (id === 4) return false;
+      // Let the full symbol supply the footprint when the bowl alone was ambiguous.
+      return !(room === 6 && ((id === 6 && q.kind === 'toilet') || (id === 5 && q.kind === 'basin')));
+    });
+    addFittings(X, o);
+    const cut = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) *
+      Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+    const pieces = furniture(o).filter(q => {
+      // Window jambs and narrow strips of wall can form closed rectangles.
+      if (roomHints?.[center(q)] === 2 && q.doubt) return false;
+      return !X.some(x => x.kind === 'basin' ? cut(q, x) > q.w * q.h * 0.6 :
+        cut(q, x) > Math.min(q.w * q.h, x.w * x.h) * 0.3);
+    });
+    return [...pieces.flatMap(q => {
+      if (!X.some(x => x.kind === 'basin' && cut(q, x) > x.w * x.h * 0.4)) return [q];
+      if (roomHints && q.kind !== 'worktop') return [];
+      return [review({ ...q, kind: q.kind === 'worktop' ? 'worktop' : 'box' }, 0.4)];
+    }), ...X];
+  }
   function furniture({ walls, ink, seg, roomHints = seg?.room, th = 0, ppm, width: W, height: H, words = [], stairs: ST = [] }) {
     if (!walls.length || !(ppm > 0) || !ink) return []; const letters = unlettered(ink, W, H), pale = (ink.rendered || ink.pale || ink).slice(); { const gone = new Uint8Array(pale.length); let any = 0; for (let i = 0; i < gone.length; i++) if (ink[i] && !letters[i]) { gone[i] = 1; any = 1; } if (any) { const d = dist(gone, W, H, 1); for (let i = 0; i < gone.length; i++) if (d[i] < 2.5 && !letters[i]) pale[i] = 0; } } for (const s of ST) for (let y = Math.max(0, s.y - 3); y <= Math.min(H - 1, s.y + s.h + 3); y++) for (let x = Math.max(0, s.x - 3); x <= Math.min(W - 1, s.x + s.w + 3); x++) pale[y * W + x] = 0;
     const m = new Uint8Array(W * H), half = Math.max(th / 2 + 2, ppm * 0.05, 4), xs = walls.flatMap(w => [w.a[0], w.b[0]]), ys = walls.flatMap(w => [w.a[1], w.b[1]]), X0 = Math.min(...xs), X1 = Math.max(...xs), Y0 = Math.min(...ys), Y1 = Math.max(...ys);
