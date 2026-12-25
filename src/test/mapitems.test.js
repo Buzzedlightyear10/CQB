@@ -124,3 +124,15 @@ test('rounded outlines on a patio do not create a bathroom', () => {
   roomHints.fill(3);
   assert.equal(count(), 1);
 });
+
+test('a doubtful cupboard centred in a wall is omitted without losing nearby furniture', () => {
+  const h = furnished('solid'), { width, height } = h.sheet;
+  const plan = { ...R.read(h.sheet), width, height, ppm: h.ppm };
+  const roomHints = new Uint8Array(width * height).fill(5);
+  const items = () => R.furnish({ ...plan, roomHints }).items;
+  const cupboard = items().find(q => q.kind === 'cupboard');
+  assert.ok(cupboard?.doubt);
+  for (let y = cupboard.y; y < cupboard.y + cupboard.h; y++)
+    roomHints.fill(2, y * width + cupboard.x, y * width + cupboard.x + cupboard.w);
+  assert.deepEqual(items().map(q => q.kind).sort(), ['bed', 'sofa', 'table']);
+});
