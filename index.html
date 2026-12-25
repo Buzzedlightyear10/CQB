@@ -6765,12 +6765,98 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     return q;
   }
 
-  function read(img, { words = [] } = {}) {
+  // Trace through symbols so the wall stays continuous under each opening.
+  // On illustrations and elevations the network can label almost the entire
+  // building "Other". Prefer the print reader when it has no room context.
+  function modelMask({ room, icon }, ink, W, H) {
+    const size = Math.max(W, H), mask = new Uint8Array(W * H);
+    if (room?.length !== mask.length || icon?.length !== mask.length) return;
+    let known = 0, other = 0, area = 0;
+    for (let i = 0; i < mask.length; i++) {
+      if (room[i] === 11) other++;
+      if (room[i] >= 3 && room[i] <= 10) known++;
+      if (room[i] === 2) area++;
+    }
+    if (other > known * 2 || area < size * 2) return;
+    // Use the cleaned drawing to exclude photographs, gutters and scanner edges.
+    const near = dist(ink, W, H, 1);
+    for (let i = 0; i < mask.length; i++) {
+      if (near[i] <= size * 0.018 && (room[i] === 2 || icon[i] === 1 || icon[i] === 2)) mask[i] = 1;
+    }
+    // A dark scanner frame can be labelled wall even where the ink reader
+    // removed the edge. Reject disconnected pieces confined to the margins
+    // when most of the predicted wall area is in that narrow band.
+    const rim = size * 0.08;
+    let border = 0, retained = 0;
+    for (let i = 0; i < mask.length; i++) if (mask[i]) {
+      retained++;
+      const x = i % W, y = Math.floor(i / W);
+      if (Math.min(x, W-1-x, y, H-1-y) < rim) border++;
+    }
+    if (border > retained * 0.5) {
+      const { lab, list } = parts(mask,W,H), inside = new Uint8Array(list.length);
+      for (let y = Math.ceil(rim); y < H-rim; y++) for (let x = Math.ceil(rim); x < W-rim; x++) inside[lab[y*W+x]] = 1;
+      for (let i = 0; i < mask.length; i++) if (!inside[lab[i]]) mask[i] = 0;
+    }
+    // Median local width, sampled at ridges of the distance transform.
+    const d = dist(mask, W, H, 0), widths = [];
+    for (let i = W; i < mask.length - W; i++) {
+      if (d[i] >= 1.5 && d[i] < size * 0.02 &&
+          ((d[i] > d[i-1] && d[i] >= d[i+1]) || (d[i] > d[i-W] && d[i] >= d[i+W]))) widths.push(d[i] * 2);
+    }
+    if (widths.length < size * 0.2) return;
+    widths.sort((a,b) => a-b);
+    return { style: 'solid', mask, th: widths[widths.length >> 1], icon };
+  }
+
+  function modelWalls(lines, icon, ink, wallPix, W, H, th, axis, clearance) {
+    const walls = lines.map(({a,b}) => ({a,b,ops:[]})), probe = makeProbe(ink, wallPix, W, H);
+    const size = Math.max(W,H), slack = Math.max(1, Math.round(size * 0.0015));
+    for (const type of [2,1]) {
+      for (const p of parts(icon,W,H,type).list) {
+        if (!p || p.n < th * th * 0.25 || Math.max(p.w,p.h) < size * 0.009) continue;
+        const center = [(p.x0+p.x1)/2,(p.y0+p.y1)/2];
+        let best, cost = Infinity;
+        for (const wall of walls) {
+          const gap = Math.abs(off(center,wall)), mid = pos(center,wall), length = segLen(wall);
+          if (gap > th * 1.3 || mid < 0 || mid > length) continue;
+          const [u,v] = dirOf(wall), span = Math.abs(u)*p.w + Math.abs(v)*p.h;
+          const s = Math.max(0,mid-span/2), e = Math.min(length,mid+span/2);
+          const penalty = gap + Math.abs(v)*p.w + Math.abs(u)*p.h + span-(e-s);
+          if (e-s >= Math.max(3,0.55*Math.max(p.w,p.h)) && penalty < cost) {
+            best = {wall,s,e}; cost = penalty;
+          }
+        }
+        if (!best) continue;
+        const {wall,s,e} = best;
+        if (wall.ops.some(o => o.s < e && o.e > s)) continue;
+        if (type === 1) wall.ops.push(review({s,e,k:'w'},p.n/(p.w*p.h)));
+        else {
+          const sw = probe.swing(wall,s,e,th,slack,false);
+          const op = {s,e,k:'d',side:sw?.side || 1,hinge:sw?.hinge || 0};
+          if (sw?.pair) op.pair = 1;
+          if (clearance(wall,op)) wall.ops.push(review(op,sw ? 0.7*sw.q + 0.3*sw.leaf : 0.4));
+        }
+      }
+    }
+    for (const wall of walls) wall.ops.sort((a,b) => a.s-b.s);
+    return {walls,th,style:'solid',axis,ink,wallPix};
+  }
+
+  function read(img, { words = [], seg } = {}) {
     const W = img.width, H = img.height, none = { walls: [], th: 0, style: 'none', axis: 0 }; if (W < 40 || H < 40) return none;
     const ink = inkOf(img), size = Math.max(W, H); if (unphoto(ink, W, H) > 0.45) return none; /* a photograph, not a drawing */ unedge(ink, W, H); let cnt = 0; for (const v of ink) cnt += v; if (cnt < size * 0.3 || cnt > W * H * 0.6) return none;
+    if (seg) {
+      const wm = modelMask(seg, ink, W, H);
+      if (wm) {
+        const got = traceWalls(img, words, ink, null, 0, wm, none);
+        if (got?.walls.length >= 3) return { ...got, seg };
+      }
+    }
     const pen = unlettered(ink, W, H), wi = wallInk(img, ink, W, H), wallShade = wi.shade || 0, drawing = unlettered(wi, W, H);
     const trace = outlinesOnly => {
       const wm = wallMask(drawing, W, H, pen, outlinesOnly);
+      if (seg?.icon?.length === W * H) wm.hints = seg.icon;
       if (outlinesOnly && wm.style !== 'double') return none;
       return traceWalls(img, words, ink, pen, wallShade, wm, none);
     };
@@ -6846,6 +6932,10 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     S = join(S, line ? size * 0.022 : th * (wm.style === 'double' ? 1.9 : 1.3));
     if (line) S = S.filter(s => segLen(s) >= size * 0.04 || (!free(s, 'a', R0) && !free(s, 'b', R0)));
 
+    // a door needs somewhere to go: with a wall right in front of it on either side it is only a mark on the drawing
+    const room = (s, d, n) => { const u = dirOf(s), a = [s.a[0] + u[0] * d, s.a[1] + u[1] * d], w = { a, b: [a[0] - u[1] * n * size, a[1] + u[0] * n * size] }; let m = size; for (const t of S) { if (t === s) continue; const x = cross(w, t); if (!x) continue; const k = pos(x, w), j = pos(x, t); if (k > 1 && k < m && j > -th / 2 && j < segLen(t) + th / 2) m = k; } return m; };
+    const clearance = (s,o) => o.k !== 'd' || [1, -1].every(n => { const g = o.e - o.s; return Math.max(...[0.25, 0.5, 0.75].map(k => room(s, o.s + g * k, n))) > g * (o.pair ? 0.3 : 0.55); });
+    if (wm.icon) return modelWalls(S, wm.icon, ink, wallPix, W, H, th, ax, clearance);
     // walls on one line with a gap between them, or a wall that stops short of the next: doors, windows, open ways
     const probe = makeProbe(ink, wallPix, W, H), slack = line ? Math.max(2, Math.round(size * 0.004)) : Math.max(1, Math.round(size * 0.0015)), pt = line ? Math.max(4, size * 0.006) : th;
     // how much of a stretch really has wall in it, and whether a wall runs with the building or at a slant
@@ -6968,8 +7058,6 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     if (!again()) { if (clean) stubDoors(); break; } // a clean drawing needs no second pass, but its stubs still need looking at
     S = first;
     }
-    // a door needs somewhere to go: with a wall right in front of it on either side it is only a mark on the drawing
-    const room = (s, d, n) => { const u = dirOf(s), a = [s.a[0] + u[0] * d, s.a[1] + u[1] * d], w = { a, b: [a[0] - u[1] * n * size, a[1] + u[0] * n * size] }; let m = size; for (const t of S) { if (t === s) continue; const x = cross(w, t); if (!x) continue; const k = pos(x, w), j = pos(x, t); if (k > 1 && k < m && j > -th / 2 && j < segLen(t) + th / 2) m = k; } return m; };
     // glass corners and bay windows drawn with thin lines only: the outside wall goes on along them, so nobody walks out through a gap
     if (wm.style === 'solid') { const inky = (x, y, r) => { x = Math.round(x); y = Math.round(y); for (let b = -r; b <= r; b++) for (let a = -r; a <= r; a++) if (x + a >= 0 && y + b >= 0 && x + a < W && y + b < H && ink[(y + b) * W + x + a]) return true; return false; };
       const outer = w => { const L = segLen(w), a = [0.3, 0.7].map(k => room(w, L * k, 1)), b = [0.3, 0.7].map(k => room(w, L * k, -1)), out = v => v.every(d => d >= size), inn = v => v.some(d => d < size); return (out(a) && inn(b)) || (out(b) && inn(a)); }, glaze = (a, b) => { const w = { a, b }, L = segLen(w); if (L < th * 2.5 || !outer(w)) return false; S.push(w); ops.set(w, [{ s: th * 0.6, e: L - th * 0.6, k: 'w' }]); return true; };
@@ -6977,7 +7065,30 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
       for (const n of ends()) { let far = 0, miss = 0; for (let d = th * 0.5; d < size * 0.3 && miss < 4; d++) if (inky(n.p[0] + n.u[0] * d, n.p[1] + n.u[1] * d, 1)) { far = d; miss = 0; } else miss++; if (far > th * 2.5 && solidOn({ a: n.p, b: [n.p[0] + n.u[0] * far, n.p[1] + n.u[1] * far] }, th, far) < far * 0.4) glaze(n.p.slice(), [n.p[0] + n.u[0] * far, n.p[1] + n.u[1] * far]); }
       const E = ends(), C = []; for (let i = 0; i < E.length; i++) for (let j = i + 1; j < E.length; j++) { const a = E[i].p, b = E[j].p, D = hyp(a[0] - b[0], a[1] - b[1]); if (E[i].s === E[j].s || D > size * 0.09) continue; const v = [(b[0] - a[0]) / D, (b[1] - a[1]) / D]; let hit = 0, n = 0; for (let k = 0.1; k < 0.95; k += 0.05) { n++; let on = false; for (let o = -D * 0.22; o <= D * 0.22 && !on; o++) on = inky(a[0] + v[0] * D * k - v[1] * o, a[1] + v[1] * D * k + v[0] * o, 0); if (on) hit++; } if (D < th * 3 || hit > n * 0.85) C.push({ i, j, D }); }
       const used = new Set(); for (const c of C.sort((p, q) => p.D - q.D)) { if (used.has(c.i) || used.has(c.j)) continue; const a = E[c.i].p, b = E[c.j].p; if (c.D < th * 3) { b[0] = a[0]; b[1] = a[1]; used.add(c.i).add(c.j); } else if (glaze(a.slice(), b.slice())) used.add(c.i).add(c.j); } }
-    for (const s of S) ops.set(s, ops.get(s).filter(o => o.k !== 'd' || [1, -1].every(n => { const g = o.e - o.s; return Math.max(...[0.25, 0.5, 0.75].map(k => room(s, o.s + g * k, n))) > g * (o.pair ? 0.3 : 0.55); })));
+    // If the room segmentation was unreliable, keep the ink geometry. Use
+    // only continuous symbol evidence over an existing gap. On plans with
+    // swings, an empty doorway without an arc can be an open passage.
+    if (wm.hints && !line) for (const w of S) {
+      const [u,v] = dirOf(w);
+      for (const o of ops.get(w) || []) {
+        if (o.k !== 'g') continue;
+        let glass = 0, door = 0;
+        for (let d = o.s; d < o.e; d++) {
+          const x = Math.round(w.a[0]+u*d), y = Math.round(w.a[1]+v*d);
+          if (x < 0 || x >= W || y < 0 || y >= H) continue;
+          const c = wm.hints[y*W+x];
+          if (c === 1) glass++;
+          if (c === 2) door++;
+        }
+        const span = o.e-o.s, mid = (o.s+o.e)/2;
+        if (glass > span*0.8 && (room(w,mid,1) === size || room(w,mid,-1) === size)) {
+          Object.assign(o, {k:'w', confidence:0.7});
+        } else if (door > span*0.8 && leafless >= 3 && leafless * 2 >= Q.length && span >= th*1.6 && span <= th*9) {
+          Object.assign(o, {k:'d', inferred:true, hinge:0, side:probe.threshold(w,o.s,o.e,th).side, confidence:0.5});
+        }
+      }
+    }
+    for (const s of S) ops.set(s, ops.get(s).filter(o => clearance(s,o)));
     // a door hardly wider than the wall is a scrap of lettering or a junction, not a door: real doors are several wall thicknesses wide
     if (!line) for (const s of S) ops.set(s, (ops.get(s) || []).filter(o => o.k !== 'd' || o.e - o.s >= th * 1.6));
     if (!line) S = unwall(S, ops, { img, W, H, th, shade: wallShade });
@@ -7230,7 +7341,8 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
       return o;
     }
     function room(w, ax) { const c = [(w.x0 + w.x1) / 2, (w.y0 + w.y1) / 2], [i, j] = ax ? [1, 0] : [0, 1]; let lo = -1e9, hi = 1e9; for (const q of ax ? lev : up) { const [a, b] = spans(q, ax); if (c[j] < a - 3 || c[j] > b + 3) continue; const x = at(q, c[j], ax); if (x < c[i]) lo = Math.max(lo, x); else hi = Math.min(hi, x); } return lo > -1e8 && hi < 1e8 ? hi - lo : 0; }
-    const doors = walls.flatMap(w => w.ops || []), wd = k => { const v = doors.filter(o => o.k === k && !o.pair && o.e - o.s > span * 0.022).map(o => o.e - o.s).sort((a, b) => a - b); return v.length ? v[v.length >> 1] : 0; }, door = wd('d') || wd('g');
+    // A model label over a bare passage gives no measured leaf width.
+    const doors = walls.flatMap(w => w.ops || []), wd = k => { const v = doors.filter(o => !o.inferred && o.k === k && !o.pair && o.e - o.s > span * 0.022).map(o => o.e - o.s).sort((a, b) => a - b); return v.length ? v[v.length >> 1] : 0; }, door = wd('d') || wd('g');
     const votes = M.map(({ w, q }) => { const V = q.m || q.n, o = []; // [pixels per unit, weight, which length]
       if (V.length === 2) { const a = room(w, 0), b = room(w, 1); for (const [p, r, k] of [[0, 1, 0.9], [1, 0, 0.86]]) if (a && b) for (const t of [th, 0]) { const x = (a - t) / V[p], y = (b - t) / V[r]; if (Math.abs(Math.log(x / y)) < 0.09) o.push([Math.sqrt(x * y), k * 1.25 * (t ? 1 : 0.95)]); else { o.push([x, k * 0.4], [y, k * 0.4]); } } }
       else { for (const [L, k] of lengths(w, w.vert ? 1 : 0)) o.push([L / V[0], k]); if (!w.vert) for (const [L, k] of lengths(w, 1)) o.push([L / V[0], k * 0.8]); for (const ax of [0, 1]) { const r = room(w, ax); if (r) o.push([(r - th) / V[0], 0.35]); } }
@@ -7291,8 +7403,34 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
       Math.min(q.x+q.w, t.x+t.w)-Math.max(q.x,t.x) > q.w*0.45 &&
       Math.min(q.y+q.h, t.y+t.h)-Math.max(q.y,t.y) > q.h*0.45));
   }
+  // A segmented fitting can lack the closed ink outline required by fixtures().
+  // Keep it only near a supporting wall and point it away from that wall.
+  function addFittings(items, { walls, stairs = [], ppm, width, height, seg }) {
+    if (!seg || !(ppm > 0)) return;
+    for (const [id,kind] of [[5,'toilet'], [6,'basin'], [9,'bath']]) {
+      for (const p of parts(seg.icon, width, height, id).list) {
+        if (!p || p.n < p.w*p.h*0.38 || Math.min(p.w,p.h) < ppm*0.18 ||
+            Math.max(p.w,p.h) > ppm*(id === 9 ? 2.5 : 1.3)) continue;
+        const x = p.x0+p.w/2, y = p.y0+p.h/2;
+        if (seg.room[Math.floor(y)*width+Math.floor(x)] !== 6) continue;
+        if (stairs.some(s => x >= s.x && x <= s.x+s.w && y >= s.y && y <= s.y+s.h)) continue;
+        if (items.some(q => q.x < p.x1 && q.x+q.w > p.x0 && q.y < p.y1 && q.y+q.h > p.y0)) continue;
+        let face, best = ppm;
+        for (const w of walls) {
+          const d = pos([x,y],w), [u,v] = dirOf(w);
+          if (d < 0 || d > segLen(w) || w.ops.some(o => o.s < d && d < o.e)) continue;
+          const dx = x-w.a[0]-u*d, dy = y-w.a[1]-v*d, gap = hyp(dx,dy);
+          if (gap >= best || gap < Math.min(p.w,p.h)*0.35) continue;
+          best = gap;
+          face = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'e' : 'w') : (dy > 0 ? 's' : 'n');
+        }
+        if (face) items.push(review({ kind, face, x:p.x0, y:p.y0, w:p.w, h:p.h },0.65));
+      }
+    }
+  }
+
   // with the fixtures put in, whatever else was read in their place goes; a worktop under a basin stays
-  function fitted(o) { const X = fixtures(o), cut = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)), F = furniture(o); return [...F.filter(q => !X.some(x => x.kind === 'basin' ? cut(q, x) > q.w * q.h * 0.6 : cut(q, x) > Math.min(q.w * q.h, x.w * x.h) * 0.3)).map(q => X.some(x => x.kind === 'basin' && cut(q, x) > x.w * x.h * 0.4) ? review({ ...q, kind: 'box' }, 0.4) : q), ...X]; }
+  function fitted(o) { const X = fixtures(o); addFittings(X, o); const cut = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)), F = furniture(o); return [...F.filter(q => !X.some(x => x.kind === 'basin' ? cut(q, x) > q.w * q.h * 0.6 : cut(q, x) > Math.min(q.w * q.h, x.w * x.h) * 0.3)).map(q => X.some(x => x.kind === 'basin' && cut(q, x) > x.w * x.h * 0.4) ? review({ ...q, kind: 'box' }, 0.4) : q), ...X]; }
   function furniture({ walls, ink, th = 0, ppm, width: W, height: H, words = [], stairs: ST = [] }) {
     if (!walls.length || !(ppm > 0) || !ink) return []; const letters = unlettered(ink, W, H), pale = (ink.rendered || ink.pale || ink).slice(); { const gone = new Uint8Array(pale.length); let any = 0; for (let i = 0; i < gone.length; i++) if (ink[i] && !letters[i]) { gone[i] = 1; any = 1; } if (any) { const d = dist(gone, W, H, 1); for (let i = 0; i < gone.length; i++) if (d[i] < 2.5 && !letters[i]) pale[i] = 0; } } for (const s of ST) for (let y = Math.max(0, s.y - 3); y <= Math.min(H - 1, s.y + s.h + 3); y++) for (let x = Math.max(0, s.x - 3); x <= Math.min(W - 1, s.x + s.w + 3); x++) pale[y * W + x] = 0;
     const m = new Uint8Array(W * H), half = Math.max(th / 2 + 2, ppm * 0.05, 4), xs = walls.flatMap(w => [w.a[0], w.b[0]]), ys = walls.flatMap(w => [w.a[1], w.b[1]]), X0 = Math.min(...xs), X1 = Math.max(...xs), Y0 = Math.min(...ys), Y1 = Math.max(...ys);
@@ -7650,12 +7788,81 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
   const loaded = {}; // file -> promise
   function script(f) { return loaded[f] || (loaded[f] = new Promise((ok, no) => { const s = document.createElement('script'); s.src = BASE + f; s.onload = ok; s.onerror = () => { delete loaded[f]; s.remove(); no(new Error('offline')); }; document.head.appendChild(s); })); }
   // makes sure a reader file is really there before anything waits on it: a worker that can't fetch its parts never answers
-  async function have(f) {
-    let c = null; try { if ('caches' in window) c = await caches.open('cqb-mapkit-v1'); if (c && await c.match(BASE + f)) return; } catch (e) { c = null; }
-    const stop = new AbortController(), t = setTimeout(() => stop.abort(), 60000); try { const r = await fetch(BASE + f, { signal: stop.signal }); if (!r.ok) throw 0; const b = await r.blob(); if (c) await c.put(BASE + f, new Response(b, { headers: r.headers })).catch(() => { }); } catch (e) { throw new Error('offline'); } finally { clearTimeout(t); }
+  async function have(f, bytes = false) {
+    let c = null; try { if ('caches' in window) c = await caches.open('cqb-mapkit-v1'); const hit = c && await c.match(BASE + f); if (hit) return bytes ? await hit.blob() : undefined; } catch (e) { c = null; }
+    const stop = new AbortController(), t = setTimeout(() => stop.abort(), 60000); try { const r = await fetch(BASE + f, { signal: stop.signal }); if (!r.ok) throw 0; const b = await r.blob(); if (c) await c.put(BASE + f, new Response(b)).catch(() => { }); if (bytes) return b; } catch (e) { throw new Error('offline'); } finally { clearTimeout(t); }
   }
   const canvas = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; };
   const pixels = c => c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height);
+
+  // A short-lived worker releases the WASM heap before OCR starts. Load from
+  // cached bytes even on the first visit, before a service worker controls us.
+  function infer() {
+    self.onmessage = async ({ data }) => {
+      try {
+        const { js, mjs, wasm, model, rgba, w, h, width, height } = data;
+        importScripts(js);
+        ort.env.wasm.numThreads = 1;
+        ort.env.wasm.wasmPaths = { mjs, wasm };
+        const session = await ort.InferenceSession.create(new Uint8Array(await model.arrayBuffer()), { executionProviders: ['wasm'] });
+        const W = Math.ceil(w / 64) * 64, H = Math.ceil(h / 64) * 64, plane = W * H;
+        const input = new Float32Array(3 * plane).fill(1);
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+          const i = (y * w + x) * 4;
+          for (let c = 0; c < 3; c++) input[c * plane + y * W + x] = 2 * (rgba[i+c] / 255) - 1;
+        }
+        const result = await session.run({ image: new ort.Tensor('float32', input, [1,3,H,W]) });
+        const scores = result.seg.data;
+        function classes(start, end) {
+          const small = new Uint8Array(w * h), full = new Uint8Array(width * height);
+          for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+            const i = y * W + x;
+            let best = start;
+            for (let c = start + 1; c < end; c++) if (scores[c * plane + i] > scores[best * plane + i]) best = c;
+            small[y * w + x] = best - start;
+          }
+          for (let y = 0; y < height; y++) {
+            const row = Math.floor((y + 0.5) * h / height) * w;
+            for (let x = 0; x < width; x++) full[y * width + x] = small[row + Math.floor((x + 0.5) * w / width)];
+          }
+          return full;
+        }
+        const room = classes(0,12), icon = classes(12,23);
+        self.postMessage({ room, icon }, [room.buffer, icon.buffer]);
+      } catch (error) { self.postMessage({ error: String(error) }); }
+    };
+  }
+
+  async function segment(source, tell) {
+    tell('Loading the floor plan model', 0.22);
+    const files = ['ort.wasm.min.js', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm', 'cubicasa_seg.onnx'];
+    const [runtime, module, binary, model] = await Promise.all(files.map(f => have(f, true)));
+    tell('Recognising rooms and openings', 0.3);
+    const { width, height } = source, k = Math.min(1, 1024 / Math.max(width, height));
+    const c = canvas(width * k, height * k);
+    c.getContext('2d').drawImage(source, 0, 0, c.width, c.height);
+    const rgba = pixels(c).data, urls = [];
+    function url(blob, type = 'text/javascript') {
+      const u = URL.createObjectURL(blob.slice(0, blob.size, type));
+      urls.push(u);
+      return u;
+    }
+    let worker, timer;
+    try {
+      worker = new Worker(url(new Blob(['(', infer.toString(), ')()'])));
+      return await new Promise((resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('model timeout')), 90000);
+        worker.onerror = reject;
+        worker.onmessage = ({ data }) => data.error ? reject(new Error(data.error)) : resolve(data);
+        worker.postMessage({ js: url(runtime), mjs: url(module), wasm: url(binary, 'application/wasm'),
+          model, rgba, width, height, w: c.width, h: c.height }, [rgba.buffer]);
+      });
+    } finally {
+      clearTimeout(timer);
+      worker?.terminate();
+      urls.forEach(u => URL.revokeObjectURL(u));
+    }
+  }
 
   const MAXPX = 2800; // the sharpest copy kept while reading; bigger pictures are scaled down as they are opened
   async function picture(file) {
@@ -7665,7 +7872,7 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
   }
   // one page of a PDF, with the words the file itself carries
   async function pdf(file) {
-    await Promise.all(FILES.slice(0, 2).map(have)); await script('pdf.min.js'); const L = window.pdfjsLib; L.GlobalWorkerOptions.workerSrc = BASE + 'pdf.worker.min.js';
+    await Promise.all(FILES.slice(0, 2).map(f => have(f))); await script('pdf.min.js'); const L = window.pdfjsLib; L.GlobalWorkerOptions.workerSrc = BASE + 'pdf.worker.min.js';
     const doc = await L.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
     return { pages: doc.numPages, close: () => doc.destroy(), async page(n) {
       const p = await doc.getPage(n), v1 = p.getViewport({ scale: 1 }), k = Math.min(8, MAXPX / Math.max(v1.width, v1.height)), v = p.getViewport({ scale: k }), c = canvas(v.width, v.height), g = c.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); await p.render({ canvasContext: g, viewport: v }).promise;
@@ -7681,7 +7888,7 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
   // ---------- lettering in pictures ----------
   let reader = null;
   function getReader() {
-    return reader || (reader = (async () => { await Promise.all(FILES.slice(2).map(have)); await script('tesseract.min.js'); const w = await window.Tesseract.createWorker('eng', 1, { workerPath: BASE + 'worker.min.js', corePath: BASE + 'tesseract-core-simd-lstm.wasm.js', langPath: BASE.replace(/\/$/, ''), cacheMethod: 'none', workerBlobURL: false }); await w.setParameters({ tessedit_pageseg_mode: '7', load_system_dawg: '0', load_freq_dawg: '0' }); return w; })().catch(e => { reader = null; throw e; }));
+    return reader || (reader = (async () => { await Promise.all(FILES.slice(2).map(f => have(f))); await script('tesseract.min.js'); const w = await window.Tesseract.createWorker('eng', 1, { workerPath: BASE + 'worker.min.js', corePath: BASE + 'tesseract-core-simd-lstm.wasm.js', langPath: BASE.replace(/\/$/, ''), cacheMethod: 'none', workerBlobURL: false }); await w.setParameters({ tessedit_pageseg_mode: '7', load_system_dawg: '0', load_freq_dawg: '0' }); return w; })().catch(e => { reader = null; throw e; }));
   }
   async function closeReader() { const r = reader; reader = null; if (r) try { (await r).terminate(); } catch (e) { } }
   // src: the sharp copy. small: its size when the walls were read, with the ink found there. Coordinates come back in the small size.
@@ -7703,7 +7910,7 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
 
   // Keep the readers for offline use. They sit in their own store, so updating the course doesn't fetch them again.
   async function keep() { if (!('caches' in window) || !/^https?:/.test(location.protocol)) return; try { const c = await caches.open('cqb-mapkit-v1'); for (const f of FILES) if (!(await c.match(BASE + f))) { const r = await fetch(BASE + f); if (r.ok) await c.put(BASE + f, r); } } catch (e) { } }
-  window.MapKit = { picture, pdf, words, keep, closeReader, canvas, pixels };
+  window.MapKit = { segment, picture, pdf, words, keep, closeReader, canvas, pixels };
 })();
 
 // Walk round a map in first person. Mouse and keyboard on a computer; on a phone the view is landscape, a stick on the
@@ -7911,16 +8118,25 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     const pick = await choose({ pages: D.length, name: 'Drawing', page: async i => ({ canvas: cut[i - 1] }), pre, whole: true, title: 'Which drawings are floor plans?', sub: 'This sheet has several drawings on it. Pick one for each floor, lowest floor first. Leave out front, side and section views.' }, box, stopped); if (pick === 'whole') return [src];
     const sheet = Math.random().toString(36).slice(2, 8); return pick.map(i => ({ sheet, canvas: cut[i - 1], words: flat.changed ? [] : (src.words || []).map(w => ({ ...w, x0: w.x0 - D[i - 1].x0 / k, x1: w.x1 - D[i - 1].x0 / k, y0: w.y0 - D[i - 1].y0 / k, y1: w.y1 - D[i - 1].y0 / k })).filter(w => w.x1 > 0 && w.y1 > 0 && w.x0 < cut[i - 1].width && w.y0 < cut[i - 1].height), pagePxPerM: flat.changed ? 0 : src.pagePxPerM }));
   }
-  async function readFloor(src, tell, stopped) {
+  async function readFloor(src, tell, stopped, useModel) {
     tell('Straightening the picture', 0.05); await paint(); let sharp = src.canvas; const flat = R.flatten(KIT.pixels(sharp)); if (flat.changed) { const c = KIT.canvas(flat.img.width, flat.img.height); c.getContext('2d', { willReadFrequently: true }).putImageData(new ImageData(flat.img.data, flat.img.width, flat.img.height), 0, 0); sharp = c; } if (stopped()) return null;
-    tell('Finding walls, doors and windows', 0.2); await paint(); sharp = enlarge(sharp); const small = shrink(sharp, R.DIM), k = small.width / sharp.width, px = KIT.pixels(small); let got = R.read(px); if (stopped()) return null;
+    tell('Finding walls, doors and windows', 0.2); await paint(); sharp = enlarge(sharp); const small = shrink(sharp, R.DIM), k = small.width / sharp.width, px = KIT.pixels(small);
+    let seg, modelNote = '';
+    if (!useModel) {
+      modelNote = 'Data Saver is on. Used the basic reader.';
+    } else {
+      try { seg = await KIT.segment(small, tell); }
+      catch { modelNote = 'Model unavailable. Used the basic reader.'; }
+    }
+    if (stopped()) return null;
+    let got = R.read(px, { seg }); if (stopped()) return null;
     let words = (src.words || []).map(w => ({ ...w, x0: w.x0 * k, x1: w.x1 * k, y0: w.y0 * k, y1: w.y1 * k })), blind = false;
     if (got.walls.length && !words.some(w => R.parseMeasure(w.text))) { tell('Reading the measurements', 0.4); try { words = await KIT.words(sharp, { ink: got.ink, w: small.width, h: small.height }, { stopped, onStep: v => tell('Reading the measurements', 0.4 + v * 0.55) }); } catch (e) { blind = true; } } if (stopped()) return null;
     if (R.sideView(words)) throw new Error('side view');
-    if (got.style === 'solid' && words.length) { tell('Checking the walls against the lettering', 0.96); await paint(); const g2 = R.read(px, { words }); if (g2.walls.length) got = g2; }
+    if (got.style === 'solid' && words.length) { tell('Checking the walls against the lettering', 0.96); await paint(); const g2 = R.read(px, { words, seg }); if (g2.walls.length) got = g2; }
     const sc = R.findScale({ ...got, width: small.width, height: small.height, words, pagePxPerM: src.pagePxPerM && !flat.changed ? src.pagePxPerM * k : 0 });
     const all = { ...got, ppm: sc.ppm, width: small.width, height: small.height, words }, steps = R.stairs(all), fit = R.furnish({ ...all, stairs: steps });
-    return { ...(src.sheet && !flat.changed ? { sheet: { id: src.sheet, k: small.width / src.canvas.width } } : {}), img: await blobOf(small), w: small.width, h: small.height, ppm: sc.ppm, scaleFrom: sc.from, reads: sc.reads, blind, th: got.th, walls: fit.walls.map(w => ({ a: w.a.map(Math.round), b: w.b.map(Math.round), ops: w.ops })), stairs: steps.map(s => ({ x: s.x, y: s.y, w: s.w, h: s.h, up: s.up, ...(s.dn ? { dn: true } : {}) })), items: fit.items };
+    return { ...(src.sheet && !flat.changed ? { sheet: { id: src.sheet, k: small.width / src.canvas.width } } : {}), img: await blobOf(small), w: small.width, h: small.height, ppm: sc.ppm, scaleFrom: sc.from, reads: sc.reads, blind, modelNote, th: got.th, walls: fit.walls.map(w => ({ a: w.a.map(Math.round), b: w.b.map(Math.round), ops: w.ops })), stairs: steps.map(s => ({ x: s.x, y: s.y, w: s.w, h: s.h, up: s.up, ...(s.dn ? { dn: true } : {}) })), items: fit.items };
   }
   const isPdf = f => /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name || '');
   // opens the chosen files; a PDF with several pages asks which of them are floors
@@ -7942,7 +8158,9 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
   // runs the whole upload in "box" and hands back the floors
   async function upload(files, box) {
     const me = ++job, stopped = () => me !== job, tell = (t, v) => { if (stopped()) return; const p = box.querySelector('.mb-prog'); if (!p) box.innerHTML = `<div class="mb-card mb-prog"><p role="status"></p><div class="kprog"><div style="width:0%"></div></div></div>`; box.querySelector('.mb-prog p').textContent = t; box.querySelector('.mb-prog .kprog div').style.width = Math.round(v * 100) + '%'; };
-    tell('Opening the drawing', 0.02); const S = [], F = []; for (const s of await sources(files, box, stopped)) { if (stopped()) return null; box.innerHTML = ''; S.push(...await split(s, box, tell, stopped)); } if (stopped()) return null; for (const [i, s] of S.entries()) { box.innerHTML = ''; const f = await readFloor(s, (t, v) => tell(S.length > 1 ? `Drawing ${i + 1} of ${S.length}: ${t.toLowerCase()}` : t, (i + v) / S.length), stopped); if (!f) return null; F.push(f); } return stopped() ? null : F;
+    tell('Opening the drawing', 0.02); const S = [], F = []; for (const s of await sources(files, box, stopped)) { if (stopped()) return null; box.innerHTML = ''; S.push(...await split(s, box, tell, stopped)); } if (stopped()) return null;
+    const useModel = !S.length || !navigator.connection?.saveData || confirm('Use the floor plan model? The first download is about 50 MB.');
+    for (const [i, s] of S.entries()) { box.innerHTML = ''; const f = await readFloor(s, (t, v) => tell(S.length > 1 ? `Drawing ${i + 1} of ${S.length}: ${t.toLowerCase()}` : t, (i + v) / S.length), stopped, useModel); if (!f) return null; F.push(f); } return stopped() ? null : F;
   }
 
   // ---------- list of maps ----------
@@ -8053,7 +8271,7 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
       button.textContent = `Check doubtful (${count})`;
       button.disabled = !count;
       const f = F(), e = ext(f), from = { read: `Read from ${f.reads > 1 ? f.reads + ' measurements' : 'the measurement'} on the drawing.`, doors: f.blind ? 'Estimated from the doors: the text reader has not been saved on this device yet. Connect to the internet once so it can read measurements.' : 'No measurements could be read, so this is an estimate from the doors.', user: 'Set by you.', floor: 'Matched to the other floor.', guess: 'A guess: there is nothing on the drawing to measure by.' }[f.scaleFrom];
-      $('.mb-scale').innerHTML = e ? `<b>${e[0].toFixed(1)} × ${e[1].toFixed(1)} m</b> ${esc(from)}` : 'No walls yet.'; $('.mb-tools').querySelectorAll('[data-t]').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === tool)); $('[data-undo]').disabled = !undo.length; $('.mb-play').disabled = !m.floors.some(q => q.walls.length); svg.dataset.tool = tool;
+      $('.mb-scale').innerHTML = e ? `<b>${e[0].toFixed(1)} × ${e[1].toFixed(1)} m</b> ${esc(from)}` : 'No walls yet.'; if (f.modelNote) $('.mb-scale').append(' ' + f.modelNote); $('.mb-tools').querySelectorAll('[data-t]').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === tool)); $('[data-undo]').disabled = !undo.length; $('.mb-play').disabled = !m.floors.some(q => q.walls.length); svg.dataset.tool = tool;
       const tabs = m.floors.map((_, i) => `<button class="vtb" type="button" data-f="${i}" aria-pressed="${i === fi}">${floorName(i)}</button>`).join('') + `<label class="vtb mb-file"><input type="file" id="mba" accept="image/*,application/pdf,.pdf">+ Add a floor</label>${m.floors.length > 1 ? `<button class="vtb" type="button" data-rmf>Remove this floor</button>` : ''}`, tb = $('.mb-tabs'); if (tb.dataset.v !== tabs) { tb.dataset.v = tabs; tb.innerHTML = tabs; tb.querySelectorAll('[data-f]').forEach(b => { b.onclick = () => { fi = +b.dataset.f; sel = null; fit(); }; }); const rm = tb.querySelector('[data-rmf]'); if (rm) rm.onclick = () => { if (!rm.dataset.arm) { rm.dataset.arm = 1; rm.textContent = 'Tap again to remove'; return; } m.floors.splice(fi, 1); fi = Math.min(fi, m.floors.length - 1); undo = []; sel = null; tb.dataset.v = ''; fit(); save(); }; tb.querySelector('#mba').onchange = ev => { const L = [...ev.target.files]; ev.target.value = ''; if (L.length) more(L); }; }
       const q = sel, B = (a, t) => `<button class="btn small" type="button" data-a="${a}">${t}</button>`; let o = ''; if (q) { if (q.k === 'op') { const p = f.walls[q.i].ops[q.j]; o = `<b>${KN[p.k]}</b>` + ['d', 'w', 'g'].filter(k => k !== p.k).map(k => B('k' + k, `Make it ${k === 'g' ? 'an opening' : 'a ' + KN[k].toLowerCase()}`)).join('') + (p.k === 'd' ? B('hinge', 'Swap hinge') + B('side', 'Swing other way') : ''); } if (q.k === 'wall') o = '<b>Wall</b>'; if (q.k === 'stair') { o = `<b>${f.stairs[q.i].dn ? 'Stairs down' : 'Stairs'}</b>` + B('turn', 'Turn: which way is up'); if (fi === m.floors.length - 1) o += '<span>Add the floor above to use these stairs.</span>'; } if (q.k === 'item') { const p = f.items[q.i]; o = `<b>${FN[p.kind] || 'Furniture'}</b>` + Object.keys(FN).filter(k => k !== p.kind).map(k => B('=' + k, FN[k])).join('') + B('turn', 'Turn'); } if (selected()?.doubt) o = B('confirm', 'Looks right') + o; o += B('del', 'Delete'); if (q.k === 'item' && f.items.length > 1) o += B('clear', `Delete all furniture (${f.items.length})`); } const s = $('.mb-sel'); if (s.dataset.v !== o) { s.dataset.v = o; s.innerHTML = o; s.querySelectorAll('[data-a]').forEach(b => { b.onclick = () => act(b.dataset.a); }); }
     }
