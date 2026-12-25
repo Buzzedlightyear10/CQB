@@ -39,13 +39,114 @@
     return [[0, lo * L], [hi * L, L]].filter(([p, q]) => q - p > 0.1).map(([p, q]) => ({ a: [w.a[0] + d[0] * p / L, w.a[1] + d[1] * p / L], b: [w.a[0] + d[0] * q / L, w.a[1] + d[1] * q / L], ops: w.ops.map(o => ({ ...o, s: Math.max(o.s, p) - p, e: Math.min(o.e, q) - p })).filter(o => o.e - o.s > 0.3) }));
   }
 
+  // ---------- nobody may be shut in ----------
+  // Works on a floor as drawn (pixels, and ppm): widens doorways too narrow to walk through, moves furniture out of them,
+  // and makes a way into any room that has none. A ground floor is entered from outside; an upper one from its stairs or
+  // its biggest room. Returns how many ways in were added; each is marked so the editor can ask for it to be checked.
+  const WIDE = 0.8, WAY = 0.9, STEPC = 0.1;
+  const len = w => hyp(w.b[0] - w.a[0], w.b[1] - w.a[1]), along = (w, d) => { const L = len(w); return [w.a[0] + (w.b[0] - w.a[0]) * d / L, w.a[1] + (w.b[1] - w.a[1]) * d / L]; };
+  function open(w, s, e, extra) { // cut a passable opening, taking over whatever windows were there
+    w.ops = (w.ops || []).filter(o => o.k !== 'w' || o.e <= s || o.s >= e); w.ops.push({ s, e, k: 'g', side: 1, hinge: 0, ...extra }); w.ops.sort((a, b) => a.s - b.s);
+  }
+  function widen(f) {
+    const need = WIDE * f.ppm;
+    for (const w of f.walls) { const L = len(w); if (L < need) continue; for (const o of [...(w.ops || [])]) { if (o.k === 'w' || o.e - o.s >= need - 0.5) continue; const s = clamp((o.s + o.e - need) / 2, 0, L - need); o.s = s; o.e = s + need; w.ops = w.ops.filter(q => q === o || q.k !== 'w' || q.e <= o.s || q.s >= o.e); } }
+  }
+  function clearDoorways(f) {
+    if (!f.items || !f.items.length) return; const spots = [], p = f.ppm;
+    for (const w of f.walls) { const L = len(w); if (!L) continue; const nx = -(w.b[1] - w.a[1]) / L, ny = (w.b[0] - w.a[0]) / L; for (const o of w.ops || []) if (o.k !== 'w') { const [x, y] = along(w, (o.s + o.e) / 2); for (const d of [-0.45, -0.2, 0.2, 0.45]) spots.push([x + nx * d * p, y + ny * d * p]); } }
+    const g = 0.1 * p; f.items = f.items.filter(q => !spots.some(([x, y]) => x > q.x - g && x < q.x + q.w + g && y > q.y - g && y < q.y + q.h + g));
+  }
+  // the floor at the player's size, cut into the pieces that can be walked without passing a wall
+  function areas(f, items, shut) {
+    const p = f.ppm, th = f.th ? clamp(f.th / p, 0.1, 0.35) : 0.15, c = STEPC * p, b = boxOf(f.walls), x0 = b.x0 - p, z0 = b.z0 - p, nx = Math.ceil((b.x1 - b.x0 + 2 * p) / c) + 1, nz = Math.ceil((b.z1 - b.z0 + 2 * p) / c) + 1, m = new Int32Array(nx * nz);
+    const solid = (x, y, ux, uy, hl, ht) => { const rr = (R - 0.03) * p, ex = Math.abs(ux) * hl + Math.abs(uy) * ht + rr, ey = Math.abs(uy) * hl + Math.abs(ux) * ht + rr; for (let j = Math.max(0, Math.floor((y - ey - z0) / c)); j < Math.min(nz, Math.ceil((y + ey - z0) / c)); j++) for (let i = Math.max(0, Math.floor((x - ex - x0) / c)); i < Math.min(nx, Math.ceil((x + ex - x0) / c)); i++) { const dx = x0 + (i + 0.5) * c - x, dy = z0 + (j + 0.5) * c - y, a = Math.max(0, Math.abs(dx * ux + dy * uy) - hl), n = Math.max(0, Math.abs(dy * ux - dx * uy) - ht); if (a * a + n * n < rr * rr) m[j * nx + i] = -1; } };
+    for (const w of f.walls) {
+      const L = len(w); if (L <= p * 0.05) continue; const ux = (w.b[0] - w.a[0]) / L, uy = (w.b[1] - w.a[1]) / L, t = th * p / 2; let cur = -t;
+      const piece = (s, e) => { if (e - s < 0.5) return; const [x, y] = along(w, (s + e) / 2); solid(x, y, ux, uy, (e - s) / 2, t); };
+      for (const o of [...(w.ops || [])].sort((a, z) => a.s - z.s)) { if (o.k === 'w' || (shut && (shut === true || shut.has(o)))) continue; piece(cur, o.s); cur = Math.max(cur, o.e); }
+      piece(cur, L + (cur >= L - 0.5 ? 0 : t));
+    }
+    if (items) for (const q of f.items || []) solid(q.x + q.w / 2, q.y + q.h / 2, 1, 0, q.w / 2, q.h / 2);
+    const list = [null], todo = [];
+    for (let k = 0; k < m.length; k++) {
+      if (m[k]) continue; const id = list.length; let n = 0, ax = nx, bx = 0, az = nz, bz = 0; m[k] = id; todo.push(k);
+      while (todo.length) { const i = todo.pop(), a = i % nx, z = (i - a) / nx; n++; if (a < ax) ax = a; if (a > bx) bx = a; if (z < az) az = z; if (z > bz) bz = z; for (const [d, ok] of [[1, a < nx - 1], [-1, a > 0], [nx, z < nz - 1], [-nx, z > 0]]) if (ok && !m[i + d]) { m[i + d] = id; todo.push(i + d); } }
+      list.push({ id, n, room: n * STEPC * STEPC >= 0.35 && Math.min(bx - ax, bz - az) >= 2 });
+    }
+    const at = (x, y) => { const a = Math.floor((x - x0) / c), z = Math.floor((y - z0) / c); return a < 0 || z < 0 || a >= nx || z >= nz ? 0 : Math.max(0, m[z * nx + a]); };
+    return { list, at, m, nx, c, x0, z0, th };
+  }
+  // the doorways that lead straight out of the building: with every opening shut, one side of them is the outdoors
+  function outward(f) {
+    const G = areas(f, false, true), out = G.m[0], p = f.ppm, d = (G.th / 2 + R + 0.15) * p, set = new Set();
+    for (const w of f.walls) { const L = len(w); if (!L) continue; const nx = -(w.b[1] - w.a[1]) / L, ny = (w.b[0] - w.a[0]) / L; for (const o of w.ops || []) if (o.k !== 'w') { const [x, y] = along(w, (o.s + o.e) / 2); if (G.at(x + nx * d, y + ny * d) === out || G.at(x - nx * d, y - ny * d) === out) set.add(o); } }
+    return set;
+  }
+  function joined(f, G, upper) {
+    const out = G.m[0]; if (!upper) return out;
+    for (const s of f.stairs || []) for (const [i, j] of [[0.5, 0.5], [0.1, 0.5], [0.9, 0.5], [0.5, 0.1], [0.5, 0.9]]) { const id = G.at(s.x + s.w * i, s.y + s.h * j); if (id && id !== out) return id; }
+    const rooms = G.list.filter(r => r && r.room && r.id !== out).sort((a, b) => b.n - a.n); return rooms.length ? rooms[0].id : out;
+  }
+  // the best place to cut into a room that can't be got to: an inside wall before an outside one, a window before blank wall
+  function wayIn(f, G, seed, out, upper) {
+    const p = f.ppm, step = STEPC * p, reachOut = (G.th / 2 + R + 0.15) * p; let best = null;
+    for (const w of f.walls) {
+      const L = len(w); if (L < WIDE * p) continue; const nx = -(w.b[1] - w.a[1]) / L, ny = (w.b[0] - w.a[0]) / L; let run = null;
+      const done = () => { if (run && run.e - run.s >= (WIDE - 0.45) * p) { const win = (w.ops || []).find(o => o.k === 'w' && o.s < run.e && o.e > run.s), score = (run.other === out && seed !== out ? 0 : run.other === out ? 1000 : 2000) + (win ? 500 : 0) + (run.e - run.s) / p; if (!best || score > best.score) best = { w, run, win, score }; } run = null; };
+      for (let d = 0; d <= L; d += step) {
+        const [x, y] = along(w, d), a = G.at(x + nx * reachOut, y + ny * reachOut), b = G.at(x - nx * reachOut, y - ny * reachOut);
+        const ra = a && G.list[a].room, rb = b && G.list[b].room, other = a === seed && rb && b !== seed ? a : b === seed && ra && a !== seed ? b : 0;
+        let into = other ? (other === a ? b : a) : 0; if (upper && into === out) into = 0; /* never a door onto the drop */
+        if (!into || (run && run.into !== into)) done(); if (into) { if (!run) run = { s: d, e: d, into, other }; else run.e = d; }
+      }
+      done();
+    }
+    return best;
+  }
+  function unseal(f, upper) {
+    if (!f || !(f.ppm > 0) || !f.walls || f.walls.length < 3) return 0; widen(f); clearDoorways(f); let added = 0;
+    // nor may furniture fill a room: one with less than a third of its floor left is emptied (before rooms are joined up)
+    if (f.items && f.items.length) {
+      const bare = areas(f), full = areas(f, true), left = new Float64Array(bare.list.length), filled = new Set();
+      for (let k = 0; k < bare.m.length; k++) if (bare.m[k] > 0 && full.m[k] >= 0) left[bare.m[k]]++;
+      for (const r of bare.list) if (r && r.room && r.id !== bare.m[0] && left[r.id] < r.n / 3) filled.add(r.id);
+      if (filled.size) f.items = f.items.filter(q => { for (let y = q.y; y <= q.y + q.h; y += bare.c) for (let x = q.x; x <= q.x + q.w; x += bare.c) if (filled.has(bare.at(x, y))) return false; return true; });
+    }
+    for (let n = 0; n < 60; n++) {
+      const G = areas(f, false, upper ? outward(f) : null), out = G.m[0], seed = joined(f, G, upper), lost = G.list.some(r => r && r.room && r.id !== seed && r.id !== out);
+      // a ground floor nobody can get into has nothing joined to the outside
+      const inside = !upper && G.list.some(r => r && r.room && r.id !== out), closed = inside && !G.list.some(r => r && r.room && r.id !== out && r.id === seed) && lost && !entered(f, G, out);
+      if (!lost && !closed) break;
+      const best = wayIn(f, G, seed, out, upper); if (!best) break;
+      const { w, run, win } = best, L = len(w), wide = Math.min(WAY * f.ppm, L), mid = win ? (win.s + win.e) / 2 : (run.s + run.e) / 2, s = clamp(mid - wide / 2, 0, L - wide);
+      open(w, s, s + wide, { added: true, doubt: true }); added++;
+    }
+    // furniture must not wall a room off either
+    for (let n = 0; n < 4 && f.items && f.items.length; n++) {
+      const bare = areas(f), full = areas(f, true), seed = joined(f, full, upper), c = full.c, g = (R + 0.15) * f.ppm;
+      const stuck = new Set(full.list.filter(r => r && r.room && r.id !== seed && r.id !== full.m[0]).map(r => r.id)); if (!stuck.size) break;
+      const before = f.items.length; f.items = f.items.filter(q => { for (let y = q.y - g; y <= q.y + q.h + g; y += c) for (let x = q.x - g; x <= q.x + q.w + g; x += c) if (stuck.has(full.at(x, y)) && bare.at(x, y)) return false; return true; });
+      if (f.items.length === before) break;
+    }
+    return added;
+  }
+  // does any doorway lead in from the outside?
+  function entered(f, G, out) {
+    const p = f.ppm, reachOut = (G.th / 2 + R + 0.15) * p;
+    for (const w of f.walls) { const L = len(w); if (!L) continue; const nx = -(w.b[1] - w.a[1]) / L, ny = (w.b[0] - w.a[0]) / L; for (const o of w.ops || []) if (o.k !== 'w') { const [x, y] = along(w, (o.s + o.e) / 2), a = G.at(x + nx * reachOut, y + ny * reachOut), b = G.at(x - nx * reachOut, y - ny * reachOut); if (a === out || b === out) return true; } }
+    return false;
+  }
+
   function world(map) {
     const H = clamp(+map.wallH || 2.4, 2.1, 8), fh = H + SLAB, W = { H, fh, floors: [], blocks: [], doors: [], stairs: [], slabs: [], th: [] };
-    map.floors.forEach((f, i) => {
+    // played on a copy with nobody shut in, so maps saved before this, or edited by hand, work too
+    const floors = map.floors.map((f, i) => { const g = { ...f, walls: (f.walls || []).map(w => ({ ...w, ops: (w.ops || []).map(o => ({ ...o })) })), items: [...(f.items || [])] }; unseal(g, i > 0); return g; });
+    floors.forEach((f, i) => {
       const walls = metres(f), th = f.th ? clamp(f.th / f.ppm, 0.1, 0.35) : 0.15; let d; if (!i) { const b = boxOf(walls); d = [-(b.x0 + b.x1) / 2, -(b.z0 + b.z1) / 2]; } else d = walls.length && W.floors[i - 1].walls.length ? lineUp(W.floors[i - 1].walls, walls, W.stairs.filter(s => s.lv === i - 1).flatMap(s => (f.stairs || []).filter(q => q.dn && (q.w > q.h) === (s.up === 'e' || s.up === 'w')).flatMap(q => [[s.x0 - q.x / f.ppm, s.z0 - q.y / f.ppm], [s.x1 - (q.x + q.w) / f.ppm, s.z1 - (q.y + q.h) / f.ppm]]))) : [W.floors[i - 1].dx, W.floors[i - 1].dz];
       for (const w of walls) for (const e of ['a', 'b']) w[e] = [w[e][0] + d[0], w[e][1] + d[1]];
       W.floors.push({ walls, th, dx: d[0], dz: d[1], y: i * fh });
-      if (i < map.floors.length - 1) for (const s of f.stairs || []) { if (s.dn) continue; /* leads down: the floor below has the same flight */ const q = { x0: s.x / f.ppm + d[0], x1: (s.x + s.w) / f.ppm + d[0], z0: s.y / f.ppm + d[1], z1: (s.y + s.h) / f.ppm + d[1], up: s.up || 'n', y0: i * fh, y1: (i + 1) * fh, lv: i }; if (q.x1 - q.x0 > 0.3 && q.z1 - q.z0 > 0.3) W.stairs.push(q); }
+      if (i < floors.length - 1) for (const s of f.stairs || []) { if (s.dn) continue; /* leads down: the floor below has the same flight */ const q = { x0: s.x / f.ppm + d[0], x1: (s.x + s.w) / f.ppm + d[0], z0: s.y / f.ppm + d[1], z1: (s.y + s.h) / f.ppm + d[1], up: s.up || 'n', y0: i * fh, y1: (i + 1) * fh, lv: i }; if (q.x1 - q.x0 > 0.3 && q.z1 - q.z0 > 0.3) W.stairs.push(q); }
     });
     for (const s of W.stairs) { const f = W.floors[s.lv + 1], O = boxOf(f.walls), rim = w => ['a', 'b'].every(e => Math.abs(w[e][0] - O.x0) < 0.3) || ['a', 'b'].every(e => Math.abs(w[e][0] - O.x1) < 0.3) || ['a', 'b'].every(e => Math.abs(w[e][1] - O.z0) < 0.3) || ['a', 'b'].every(e => Math.abs(w[e][1] - O.z1) < 0.3); f.walls = f.walls.flatMap(w => rim(w) ? [w] : clear(w, s)); }
     W.box = boxOf(W.floors.flatMap(f => f.walls)); const B = W.box; W.edge = { x0: B.x0 - YARD, x1: B.x1 + YARD, z0: B.z0 - YARD, z1: B.z1 + YARD };
@@ -55,7 +156,7 @@
     // low rails round the hole in the floor above each staircase, open where the stairs arrive
     for (const s of W.stairs) { const y = s.y1, T = 0.05, side = { n: [s.x0, s.z0, s.x1, s.z0], s: [s.x0, s.z1, s.x1, s.z1], w: [s.x0, s.z0, s.x0, s.z1], e: [s.x1, s.z0, s.x1, s.z1] }; for (const k in side) { if (k === s.up) continue; const [a, b, c, d] = side[k]; if (!W.floors[s.lv + 1].walls.some(w => near(w, (a + c) / 2, (b + d) / 2) < 0.35)) block(W, [a, b], [c, d], T, y, y + 0.95, 'rail'); } }
     // furniture: solid, but low pieces can be seen over
-    const TALL = { bed: 0.6, sofa: 0.8, table: 0.75, cupboard: 1.9, worktop: 0.92, box: 0.8, bath: 0.58, toilet: 0.8, basin: 0.88 }; W.items = []; map.floors.forEach((f, i) => { for (const q of f.items || []) { const F = W.floors[i], w = q.w / f.ppm, d = q.h / f.ppm; if (!(w > 0.1 && d > 0.1)) continue; const x = (q.x + q.w / 2) / f.ppm + F.dx, z = (q.y + q.h / 2) / f.ppm + F.dz, h = TALL[q.kind] || 0.8, y = i * fh; W.items.push({ x, z, y, w, d, h, kind: TALL[q.kind] ? q.kind : 'box', face: q.face || 's' }); block(W, [x - w / 2, z], [x + w / 2, z], d, y, y + h, 'item'); } });
+    const TALL = { bed: 0.6, sofa: 0.8, table: 0.75, cupboard: 1.9, worktop: 0.92, box: 0.8, bath: 0.58, toilet: 0.8, basin: 0.88 }; W.items = []; floors.forEach((f, i) => { for (const q of f.items || []) { const F = W.floors[i], w = q.w / f.ppm, d = q.h / f.ppm; if (!(w > 0.1 && d > 0.1)) continue; const x = (q.x + q.w / 2) / f.ppm + F.dx, z = (q.y + q.h / 2) / f.ppm + F.dz, h = TALL[q.kind] || 0.8, y = i * fh; W.items.push({ x, z, y, w, d, h, kind: TALL[q.kind] ? q.kind : 'box', face: q.face || 's' }); block(W, [x - w / 2, z], [x + w / 2, z], d, y, y + h, 'item'); } });
     W.start = begin(W); return W;
   }
   const near = (w, x, z) => { const vx = w.b[0] - w.a[0], vz = w.b[1] - w.a[1], t = clamp(((x - w.a[0]) * vx + (z - w.a[1]) * vz) / (vx * vx + vz * vz), 0, 1); return hyp(x - w.a[0] - vx * t, z - w.a[1] - vz * t); };
@@ -122,15 +223,31 @@
   function reach(W, p, dx, dz) { let best = null, bs = 0; for (const d of W.doors) { if (Math.abs(d.y - p.y) > 1.2) continue; const vx = d.x - p.x, vz = d.z - p.z, L = hyp(vx, vz); if (L > 2) continue; const c = L < 0.4 ? 1 : (vx * dx + vz * dz) / L; if (c < 0.45) continue; const s = c / (0.5 + L); if (s > bs) { bs = s; best = d; } } return best; }
 
   // ---------- where to begin ----------
+  // You always start outside: facing the way in, and clear of every room.
   function begin(W) {
-    const f = W.floors[0], m = W.inside[0]; let best = null;
-    if (m.closed) for (const w of f.walls) { const L = hyp(w.b[0] - w.a[0], w.b[1] - w.a[1]), ux = (w.b[0] - w.a[0]) / L, uz = (w.b[1] - w.a[1]) / L; for (const o of w.ops) { if (o.k === 'w' || o.e - o.s < 0.55) continue; const x = w.a[0] + ux * (o.s + o.e) / 2, z = w.a[1] + uz * (o.s + o.e) / 2; for (const s of [1, -1]) { const nx = -uz * s, nz = ux * s; if (cell(W, m, x + nx * 0.7, z + nz * 0.7) || !cell(W, m, x - nx * 0.7, z - nz * 0.7)) continue; const v = (o.k === 'd' ? 2 : 1) + (o.e - o.s) * 0.2 + nz * 0.3; if (!best || v > best.v) best = { v, x: x + nx * 2.6, z: z + nz * 2.6, dx: -nx, dz: -nz }; } } }
+    const f = W.floors[0], m = W.inside[0], B = W.box, ground = W.blocks.filter(b => b.y0 < 1); let best = null;
+    const clear = (x, z) => !ground.some(q => { const X = x - q.x, Z = z - q.z; return hyp(Math.max(0, Math.abs(X * q.ux + Z * q.uz) - q.hl), Math.max(0, Math.abs(-X * q.uz + Z * q.ux) - q.ht)) < R; });
+    if (m.closed) for (const w of f.walls) {
+      const L = hyp(w.b[0] - w.a[0], w.b[1] - w.a[1]), ux = (w.b[0] - w.a[0]) / L, uz = (w.b[1] - w.a[1]) / L;
+      for (const o of w.ops) {
+        if (o.k === 'w' || o.e - o.s < 0.55) continue; const x = w.a[0] + ux * (o.s + o.e) / 2, z = w.a[1] + uz * (o.s + o.e) / 2;
+        for (const s of [1, -1]) {
+          const nx = -uz * s, nz = ux * s, out = d => !cell(W, m, x + nx * d, z + nz * d); if (!out(0.7) || out(-0.7)) continue;
+          // back away until clear of the whole building, not just its rooms: a porch or car bay is still the house
+          const past = d => Math.max(B.x0 - x - nx * d, x + nx * d - B.x1, B.z0 - z - nz * d, z + nz * d - B.z1);
+          let far = 0.7; while (far < 20 && (far < 2.6 - 1e-9 || past(far) < 1.2) && out(far + 0.1) && clear(x + nx * (far + 0.1), z + nz * (far + 0.1))) far += 0.1;
+          if (past(far) < 0.6) continue; const v = (o.k === 'd' ? 2 : 1) + (o.e - o.s) * 0.2 + nz * 0.3 - far * 0.15;
+          if (!best || v > best.v) best = { v, x: x + nx * far, z: z + nz * far, dx: -nx, dz: -nz };
+        }
+      }
+    }
     if (best) return { x: best.x, y: 0, z: best.z, dx: best.dx, dz: best.dz };
-    // no way in: the most open spot indoors
-    const { c, x0, z0, nx, nz } = W.g, B = W.blocks.filter(b => b.y0 < 1); let p = { x: W.box.x0 - 2, z: W.box.z1 + 2 }, bd = -1; const st = Math.max(1, Math.round(0.45 / c)); if (m.closed) for (let b = 0; b < nz; b += st) for (let a = 0; a < nx; a += st) { if (m[b * nx + a] !== 1) continue; const x = x0 + (a + 0.5) * c, z = z0 + (b + 0.5) * c; let d = 9; for (const q of B) { const X = x - q.x, Z = z - q.z; d = Math.min(d, hyp(Math.max(0, Math.abs(X * q.ux + Z * q.uz) - q.hl), Math.max(0, Math.abs(-X * q.uz + Z * q.ux) - q.ht))); } if (d > bd) { bd = d; p = { x, z }; } }
-    return { x: p.x, y: 0, z: p.z, dx: m.closed ? 0 : 0.7, dz: m.closed ? -1 : -0.7 };
+    // no doorway to walk straight out of: in front of the building, where one can walk furthest in (a porch, a car bay)
+    const mid = (B.x0 + B.x1) / 2; let at = mid, deep = -1;
+    for (let x = B.x0 + 0.4; x <= B.x1 - 0.4; x += 0.2) { let d = 0; while (d < 4 && clear(x, B.z1 + 0.6 - d)) d += 0.2; const v = d - Math.abs(x - mid) * 0.05; if (v > deep) { deep = v; at = x; } }
+    return { x: at, y: 0, z: B.z1 + 2, dx: 0, dz: -1 };
   }
 
-  const api = { world, move, settle, groundAt, toggle, swing, reach, leaf, rects, shareScale, cell, R, EYE: 1.62, SLAB };
+  const api = { world, move, settle, groundAt, toggle, swing, reach, leaf, rects, shareScale, unseal, cell, R, EYE: 1.62, SLAB };
   root.MapGeo = api; if (typeof module !== 'undefined') module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

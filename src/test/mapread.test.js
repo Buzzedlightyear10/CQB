@@ -428,3 +428,13 @@ test('ambiguous room labels respect the ink reader’s rejection of scattered pr
   assert.equal(R.read(img).walls.length, 0);
   assert.equal(R.read(img, {seg:{room,icon}}).walls.length, 0);
 });
+
+test('a gap with one thin line along its middle is a doorway, not a window', () => {
+  const s = new Sheet(900, 700), wall = (a, b, c, d) => s.line(a, b, c, d, 18, [95, 95, 95]);
+  wall(100, 100, 800, 100); wall(100, 600, 800, 600); wall(100, 100, 100, 600); wall(800, 100, 800, 600);
+  wall(450, 100, 450, 280); wall(450, 380, 450, 600); s.line(450, 280, 450, 380, 2, [90, 90, 90]);
+  for (const x of [88, 100, 112]) s.line(x, 250, x, 380, 2, [60, 70, 200]); // a real window: three lines
+  const ops = R.read(s).walls.flatMap(w => w.ops.map(o => ({ k: o.k, y: (w.a[1] + w.b[1]) / 2, x: (w.a[0] + w.b[0]) / 2 })));
+  const mid = ops.filter(o => Math.abs(o.x - 450) < 20);
+  assert.deepEqual(mid.map(o => o.k), ['g'], JSON.stringify(ops));
+});
