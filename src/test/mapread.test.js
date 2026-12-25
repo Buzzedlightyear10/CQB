@@ -409,3 +409,22 @@ test('ambiguous room labels keep ink walls and add a missed pane only on a wall'
   assert.deepEqual(geometry(after), geometry(before));
   assert.equal(windows(after).length, windows(before).length+1);
 });
+
+test('ambiguous room labels respect the ink reader’s rejection of scattered print', () => {
+  const img = new Sheet(400, 300), room = new Uint8Array(400*300).fill(11), icon = new Uint8Array(room.length);
+  for (let x = 40; x <= 360; x += 10) {
+    img.line(x, 39, x, 41, 2);
+    img.line(x, 239, x, 241, 2);
+  }
+  for (let y = 40; y <= 240; y += 10) {
+    img.line(39, y, 41, y, 2);
+    img.line(359, y, 361, y, 2);
+  }
+  for (let y = 36; y <= 244; y++) for (let x = 36; x <= 364; x++) {
+    if (x <= 44 || x >= 356 || y <= 44 || y >= 236) room[y*400+x] = 2;
+    else if (x < 70) room[y*400+x] = 4;
+    if (x >= 140 && x <= 190 && y <= 44) icon[y*400+x] = 1;
+  }
+  assert.equal(R.read(img).walls.length, 0);
+  assert.equal(R.read(img, {seg:{room,icon}}).walls.length, 0);
+});

@@ -432,7 +432,7 @@
     return { room, icon, uncertain: other > known * 2 };
   }
 
-  function modelMask({ room, icon }, ink, W, H) {
+  function modelMask({ room, icon, uncertain }, ink, W, H) {
     const size = Math.max(W, H), mask = new Uint8Array(W * H);
     // Use the cleaned drawing to exclude photographs, gutters and scanner edges.
     const near = dist(ink, W, H, 1);
@@ -443,7 +443,7 @@
     }
     // A dark scanner frame can be labelled wall even where the ink reader
     // removed the edge. Reject disconnected pieces confined to the margins
-    // when most of the predicted wall area is in that narrow band.
+    // on uncertain sheets or when most predictions hug the page edge.
     const rim = size * 0.08;
     let border = 0, retained = 0;
     for (let i = 0; i < mask.length; i++) if (mask[i]) {
@@ -451,7 +451,7 @@
       const x = i % W, y = Math.floor(i / W);
       if (Math.min(x, W-1-x, y, H-1-y) < rim) border++;
     }
-    if (border > retained * 0.5) {
+    if (border > retained * 0.5 || (uncertain && !ink.dark)) {
       const { lab, list } = parts(mask,W,H), inside = new Uint8Array(list.length);
       for (let y = Math.ceil(rim); y < H-rim; y++) for (let x = Math.ceil(rim); x < W-rim; x++) inside[lab[y*W+x]] = 1;
       for (let i = 0; i < mask.length; i++) if (!inside[lab[i]]) mask[i] = 0;
@@ -563,7 +563,8 @@
     if (!model?.uncertain || ink.dark) return got;
     // Furnished illustrations can trace beds and tables as partitions.
     // Keep ink geometry where it already accounts for most symbols.
-    if (got.roomHints) return got;
+    // Don't let a low-context mask revive an elevation rejected by ink.
+    if (!got.walls.length || got.roomHints) return got;
     return useModel() || got;
   }
 
