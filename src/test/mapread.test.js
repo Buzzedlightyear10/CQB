@@ -358,3 +358,26 @@ test('review marks an ambiguous passage but trusts a clean swing', () => {
   assert.ok(!door.doubt && door.confidence > gap.confidence);
   assert.ok(ops.every(o => o.confidence >= 0 && o.confidence <= 1));
 });
+
+test('segmented openings stay on their wall, with uncertain swings flagged', () => {
+  const img = new Sheet(400, 300), room = new Uint8Array(400*300), icon = new Uint8Array(room.length);
+  for (const [x,y,u,v] of [[40,40,360,40],[40,240,360,240],[40,40,40,240],[360,40,360,240]]) img.line(x,y,u,v,8);
+  for (let y = 36; y <= 244; y++) for (let x = 36; x <= 364; x++) {
+    const i = y*400+x;
+    room[i] = x <= 44 || x >= 356 || y <= 44 || y >= 236 ? 2 : 4;
+    if (y <= 44 && x >= 80 && x < 140) icon[i] = 1;
+    if (y >= 236 && x >= 200 && x < 245) icon[i] = 2;
+    if (icon[i]) room[i] = 0;
+  }
+  const plain = R.read(img);
+  const got = R.read(img, { seg: { room, icon } });
+  const ops = got.walls.flatMap(w => w.ops.map(o => {
+    assert.ok(o.s >= 0 && o.e <= len(w));
+    const x = w.a[0]+(w.b[0]-w.a[0])*(o.s+o.e)/(2*len(w));
+    assert.ok(Math.abs(x-(o.k === 'w' ? 110 : 222)) < 3);
+    return o;
+  }));
+  assert.deepEqual(ops.map(o => o.k).sort(), ['d','w']);
+  assert.ok(ops.find(o => o.k === 'd').doubt);
+  assert.deepEqual(R.read(img, { seg: { room: new Uint8Array(room.length), icon } }).walls, plain.walls);
+});
