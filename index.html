@@ -7042,6 +7042,18 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
       });
       for (const w of S) w.ops = [];
       attachSymbols(S, symbols(wm.icon,W,H,th), ink, wallPix, W, H, th, clearance);
+      // A mullion can split off a short end of a long pane. Keep separate
+      // windows when there is a pier between them or both spans are substantial.
+      for (const w of S) {
+        for (let i = w.ops.length - 1; i > 0; i--) {
+          const a = w.ops[i-1], b = w.ops[i];
+          if (a.k !== 'w' || b.k !== 'w' || b.s - a.e >= th/2) continue;
+          const short = Math.min(a.e-a.s, b.e-b.s), long = Math.max(a.e-a.s, b.e-b.s);
+          if (short <= 2*th && short < long/3) {
+            w.ops.splice(i-1, 2, review({ k:'w', s:a.s, e:b.e }, Math.min(a.confidence, b.confidence)));
+          }
+        }
+      }
       // On reverse prints the two outlines of an exterior wall have a
       // darker channel between them. A bright sash fills that channel
       // for a short run, with the same hollow wall on either side.
@@ -7717,7 +7729,35 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
   }
 
   // with the fixtures put in, whatever else was read in their place goes; a worktop under a basin stays
-  function fitted(o) { const X = fixtures(o); addFittings(X, o); const cut = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)), F = furniture(o); return [...F.filter(q => !X.some(x => x.kind === 'basin' ? cut(q, x) > q.w * q.h * 0.6 : cut(q, x) > Math.min(q.w * q.h, x.w * x.h) * 0.3)).map(q => X.some(x => x.kind === 'basin' && cut(q, x) > x.w * x.h * 0.4) ? review({ ...q, kind: q.kind === 'worktop' ? 'worktop' : 'box' }, 0.4) : q), ...X]; }
+  function fitted(o) {
+    const { seg, width, roomHints = seg?.room } = o;
+    const center = q => Math.floor(q.y + q.h / 2) * width + Math.floor(q.x + q.w / 2);
+    const X = fixtures(o).filter(q => {
+      if (!roomHints) return true;
+      const i = center(q), room = roomHints[i];
+      // Patio furniture and kitchen appliances also contain rounded outlines.
+      if (room === 1 || (room === 3 && q.kind !== 'basin')) return false;
+      if (!seg) return true;
+      const id = seg.icon[i];
+      if (id === 4) return false;
+      // Let the full symbol supply the footprint when the bowl alone was ambiguous.
+      return !(room === 6 && ((id === 6 && q.kind === 'toilet') || (id === 5 && q.kind === 'basin')));
+    });
+    addFittings(X, o);
+    const cut = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) *
+      Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+    const pieces = furniture(o).filter(q => {
+      // Window jambs and narrow strips of wall can form closed rectangles.
+      if (roomHints?.[center(q)] === 2 && q.doubt) return false;
+      return !X.some(x => x.kind === 'basin' ? cut(q, x) > q.w * q.h * 0.6 :
+        cut(q, x) > Math.min(q.w * q.h, x.w * x.h) * 0.3);
+    });
+    return [...pieces.flatMap(q => {
+      if (!X.some(x => x.kind === 'basin' && cut(q, x) > x.w * x.h * 0.4)) return [q];
+      if (roomHints && q.kind !== 'worktop') return [];
+      return [review({ ...q, kind: q.kind === 'worktop' ? 'worktop' : 'box' }, 0.4)];
+    }), ...X];
+  }
   function furniture({ walls, ink, seg, roomHints = seg?.room, th = 0, ppm, width: W, height: H, words = [], stairs: ST = [] }) {
     if (!walls.length || !(ppm > 0) || !ink) return []; const letters = unlettered(ink, W, H), pale = (ink.rendered || ink.pale || ink).slice(); { const gone = new Uint8Array(pale.length); let any = 0; for (let i = 0; i < gone.length; i++) if (ink[i] && !letters[i]) { gone[i] = 1; any = 1; } if (any) { const d = dist(gone, W, H, 1); for (let i = 0; i < gone.length; i++) if (d[i] < 2.5 && !letters[i]) pale[i] = 0; } } for (const s of ST) for (let y = Math.max(0, s.y - 3); y <= Math.min(H - 1, s.y + s.h + 3); y++) for (let x = Math.max(0, s.x - 3); x <= Math.min(W - 1, s.x + s.w + 3); x++) pale[y * W + x] = 0;
     const m = new Uint8Array(W * H), half = Math.max(th / 2 + 2, ppm * 0.05, 4), xs = walls.flatMap(w => [w.a[0], w.b[0]]), ys = walls.flatMap(w => [w.a[1], w.b[1]]), X0 = Math.min(...xs), X1 = Math.max(...xs), Y0 = Math.min(...ys), Y1 = Math.max(...ys);
@@ -7995,8 +8035,8 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     const g = 0.1 * p; f.items = f.items.filter(q => !spots.some(([x, y]) => x > q.x - g && x < q.x + q.w + g && y > q.y - g && y < q.y + q.h + g));
   }
   // the floor at the player's size, cut into the pieces that can be walked without passing a wall
-  function areas(f, items, shut) {
-    const p = f.ppm, th = f.th ? clamp(f.th / p, 0.1, 0.35) : 0.15, c = STEPC * p, b = boxOf(f.walls), x0 = b.x0 - p, z0 = b.z0 - p, nx = Math.ceil((b.x1 - b.x0 + 2 * p) / c) + 1, nz = Math.ceil((b.z1 - b.z0 + 2 * p) / c) + 1, m = new Int32Array(nx * nz);
+  function areas(f, items, shut, offset = 0) {
+    const p = f.ppm, th = f.th ? clamp(f.th / p, 0.1, 0.35) : 0.15, c = STEPC * p, b = boxOf(f.walls), x0 = b.x0 - p - offset * c, z0 = b.z0 - p - offset * c, nx = Math.ceil((b.x1 - b.x0 + 2 * p) / c) + 1, nz = Math.ceil((b.z1 - b.z0 + 2 * p) / c) + 1, m = new Int32Array(nx * nz);
     const solid = (x, y, ux, uy, hl, ht) => { const rr = R * p, ex = Math.abs(ux) * hl + Math.abs(uy) * ht + rr, ey = Math.abs(uy) * hl + Math.abs(ux) * ht + rr; for (let j = Math.max(0, Math.floor((y - ey - z0) / c)); j < Math.min(nz, Math.ceil((y + ey - z0) / c)); j++) for (let i = Math.max(0, Math.floor((x - ex - x0) / c)); i < Math.min(nx, Math.ceil((x + ex - x0) / c)); i++) { const dx = x0 + (i + 0.5) * c - x, dy = z0 + (j + 0.5) * c - y, a = Math.max(0, Math.abs(dx * ux + dy * uy) - hl), n = Math.max(0, Math.abs(dy * ux - dx * uy) - ht); if (a * a + n * n < rr * rr) m[j * nx + i] = -1; } };
     for (const w of f.walls) {
       const L = len(w); if (L <= p * 0.05) continue; const ux = (w.b[0] - w.a[0]) / L, uy = (w.b[1] - w.a[1]) / L, t = th * p / 2; let cur = -t;
@@ -8110,11 +8150,17 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
       open(w, s, s + wide, { added: true, doubt: true }); added++;
     }
     // furniture must not wall a room off either
-    for (let n = 0; n < 4 && f.items && f.items.length; n++) {
-      const bare = areas(f), full = areas(f, true), seed = joined(f, full, upper), c = full.c, g = (R + 0.15) * f.ppm;
-      const stuck = new Set(full.list.filter(r => r && r.room && r.id !== seed && r.id !== full.m[0]).map(r => r.id)); if (!stuck.size) break;
-      const before = f.items.length; f.items = f.items.filter(q => { for (let y = q.y - g; y <= q.y + q.h + g; y += c) for (let x = q.x - g; x <= q.x + q.w + g; x += c) if (stuck.has(full.at(x, y)) && bare.at(x, y)) return false; return true; });
-      if (f.items.length === before) break;
+    // A narrow gap beside a cabinet can pass one row of samples but block
+    // the player half a cell over. Check both alignments before keeping it.
+    for (const offset of [0, 0.5]) {
+      if (!f.items?.length) break;
+      const bare = areas(f, false, null, offset);
+      for (let n = 0; n < 4 && f.items.length; n++) {
+        const full = areas(f, true, null, offset), seed = joined(f, full, upper), c = full.c, g = (R + 0.15) * f.ppm;
+        const stuck = new Set(full.list.filter(r => r && r.room && r.id !== seed && r.id !== full.m[0]).map(r => r.id)); if (!stuck.size) break;
+        const before = f.items.length; f.items = f.items.filter(q => { for (let y = q.y - g; y <= q.y + q.h + g; y += c) for (let x = q.x - g; x <= q.x + q.w + g; x += c) if (stuck.has(full.at(x, y)) && bare.at(x, y)) return false; return true; });
+        if (f.items.length === before) break;
+      }
     }
     return added;
   }

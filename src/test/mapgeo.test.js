@@ -77,3 +77,14 @@ test('a narrow pocket behind a table is cleared without cutting a wall', () => {
   assert.equal(G.unseal(f), 0);
   assert.equal(f.items.length, 0);
 });
+
+test('a gap between cupboards must stay passable between grid samples', () => {
+  // A 54 cm gap centred at 2.05 m leaves only 2 cm for the player centre.
+  const items = [
+    { kind: 'cupboard', x: 350, y: 105, w: 30, h: 84 },
+    { kind: 'cupboard', x: 350, y: 216, w: 30, h: 79 }
+  ];
+  const world = G.world(map(floor({ items })));
+  assert.ok(world.items.length < 2);
+  assert.equal(world.floors[0].walls.flatMap(w => w.ops).filter(o => o.added).length, 0);
+});

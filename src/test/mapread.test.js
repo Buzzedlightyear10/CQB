@@ -569,3 +569,18 @@ test('ink-traced walls retain the stair mask without enabling model fixtures', (
   assert.equal(got.seg, undefined);
   assert.deepEqual(R.stairs({ ...got, ppm, width, height }), [{ x, y, w: ppm, h: 2 * ppm, up: 'n', dn: false }]);
 });
+
+test('a fine mullion does not make a small second window', () => {
+  const img = new Sheet(400, 300), room = new Uint8Array(400*300), icon = new Uint8Array(room.length);
+  for (const [x,y,u,v] of [[40,40,360,40],[40,240,360,240],[40,40,40,240],[360,40,360,240]]) img.line(x,y,u,v,8);
+  for (let y = 36; y <= 244; y++) for (let x = 36; x <= 364; x++) {
+    const i = y*400+x;
+    room[i] = x <= 44 || x >= 356 || y <= 44 || y >= 236 ? 2 : 4;
+    if (y <= 44 && ((x >= 80 && x < 92) || (x >= 94 && x < 170) || (x >= 200 && x < 260))) {
+      icon[i] = 1;
+      room[i] = 0;
+    }
+  }
+  const panes = R.read(img, { seg: { room, icon } }).walls.flatMap(w => w.ops);
+  assert.deepEqual(panes.map(o => Math.round(o.e-o.s)).sort(), [60,90]);
+});

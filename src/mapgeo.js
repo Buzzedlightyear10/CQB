@@ -58,8 +58,8 @@
     const g = 0.1 * p; f.items = f.items.filter(q => !spots.some(([x, y]) => x > q.x - g && x < q.x + q.w + g && y > q.y - g && y < q.y + q.h + g));
   }
   // the floor at the player's size, cut into the pieces that can be walked without passing a wall
-  function areas(f, items, shut) {
-    const p = f.ppm, th = f.th ? clamp(f.th / p, 0.1, 0.35) : 0.15, c = STEPC * p, b = boxOf(f.walls), x0 = b.x0 - p, z0 = b.z0 - p, nx = Math.ceil((b.x1 - b.x0 + 2 * p) / c) + 1, nz = Math.ceil((b.z1 - b.z0 + 2 * p) / c) + 1, m = new Int32Array(nx * nz);
+  function areas(f, items, shut, offset = 0) {
+    const p = f.ppm, th = f.th ? clamp(f.th / p, 0.1, 0.35) : 0.15, c = STEPC * p, b = boxOf(f.walls), x0 = b.x0 - p - offset * c, z0 = b.z0 - p - offset * c, nx = Math.ceil((b.x1 - b.x0 + 2 * p) / c) + 1, nz = Math.ceil((b.z1 - b.z0 + 2 * p) / c) + 1, m = new Int32Array(nx * nz);
     const solid = (x, y, ux, uy, hl, ht) => { const rr = R * p, ex = Math.abs(ux) * hl + Math.abs(uy) * ht + rr, ey = Math.abs(uy) * hl + Math.abs(ux) * ht + rr; for (let j = Math.max(0, Math.floor((y - ey - z0) / c)); j < Math.min(nz, Math.ceil((y + ey - z0) / c)); j++) for (let i = Math.max(0, Math.floor((x - ex - x0) / c)); i < Math.min(nx, Math.ceil((x + ex - x0) / c)); i++) { const dx = x0 + (i + 0.5) * c - x, dy = z0 + (j + 0.5) * c - y, a = Math.max(0, Math.abs(dx * ux + dy * uy) - hl), n = Math.max(0, Math.abs(dy * ux - dx * uy) - ht); if (a * a + n * n < rr * rr) m[j * nx + i] = -1; } };
     for (const w of f.walls) {
       const L = len(w); if (L <= p * 0.05) continue; const ux = (w.b[0] - w.a[0]) / L, uy = (w.b[1] - w.a[1]) / L, t = th * p / 2; let cur = -t;
@@ -173,11 +173,17 @@
       open(w, s, s + wide, { added: true, doubt: true }); added++;
     }
     // furniture must not wall a room off either
-    for (let n = 0; n < 4 && f.items && f.items.length; n++) {
-      const bare = areas(f), full = areas(f, true), seed = joined(f, full, upper), c = full.c, g = (R + 0.15) * f.ppm;
-      const stuck = new Set(full.list.filter(r => r && r.room && r.id !== seed && r.id !== full.m[0]).map(r => r.id)); if (!stuck.size) break;
-      const before = f.items.length; f.items = f.items.filter(q => { for (let y = q.y - g; y <= q.y + q.h + g; y += c) for (let x = q.x - g; x <= q.x + q.w + g; x += c) if (stuck.has(full.at(x, y)) && bare.at(x, y)) return false; return true; });
-      if (f.items.length === before) break;
+    // A narrow gap beside a cabinet can pass one row of samples but block
+    // the player half a cell over. Check both alignments before keeping it.
+    for (const offset of [0, 0.5]) {
+      if (!f.items?.length) break;
+      const bare = areas(f, false, null, offset);
+      for (let n = 0; n < 4 && f.items.length; n++) {
+        const full = areas(f, true, null, offset), seed = joined(f, full, upper), c = full.c, g = (R + 0.15) * f.ppm;
+        const stuck = new Set(full.list.filter(r => r && r.room && r.id !== seed && r.id !== full.m[0]).map(r => r.id)); if (!stuck.size) break;
+        const before = f.items.length; f.items = f.items.filter(q => { for (let y = q.y - g; y <= q.y + q.h + g; y += c) for (let x = q.x - g; x <= q.x + q.w + g; x += c) if (stuck.has(full.at(x, y)) && bare.at(x, y)) return false; return true; });
+        if (f.items.length === before) break;
+      }
     }
     return added;
   }

@@ -110,3 +110,29 @@ test('a shaded counter needs fittings on both legs of its inside corner', () => 
   const items = found(h).list;
   assert.deepEqual(items.filter(p => p.kind === 'worktop').map(p => p.face).sort(), ['s','w'], JSON.stringify(items));
 });
+
+test('rounded outlines on a patio do not create a bathroom', () => {
+  const { sheet, ppm } = washroom(), { width, height } = sheet;
+  const plan = { ...R.read(sheet), width, height, ppm };
+  const roomHints = new Uint8Array(width * height);
+  const count = () => R.furnish({ ...plan, roomHints }).items.filter(q =>
+    ['bath', 'toilet', 'basin'].includes(q.kind)).length;
+  roomHints.fill(6);
+  assert.equal(count(), 3);
+  roomHints.fill(1);
+  assert.equal(count(), 0);
+  roomHints.fill(3);
+  assert.equal(count(), 1);
+});
+
+test('a doubtful cupboard centred in a wall is omitted without losing nearby furniture', () => {
+  const h = furnished('solid'), { width, height } = h.sheet;
+  const plan = { ...R.read(h.sheet), width, height, ppm: h.ppm };
+  const roomHints = new Uint8Array(width * height).fill(5);
+  const items = () => R.furnish({ ...plan, roomHints }).items;
+  const cupboard = items().find(q => q.kind === 'cupboard');
+  assert.ok(cupboard?.doubt);
+  for (let y = cupboard.y; y < cupboard.y + cupboard.h; y++)
+    roomHints.fill(2, y * width + cupboard.x, y * width + cupboard.x + cupboard.w);
+  assert.deepEqual(items().map(q => q.kind).sort(), ['bed', 'sofa', 'table']);
+});
