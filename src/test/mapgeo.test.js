@@ -57,3 +57,16 @@ test('you always start outside the house', () => {
 });
 test('furniture that fills a small room is taken out', () => { const f = shut([7, 8, 'g']); f.walls.push(W([8, 0], [8, 2], []), W([8, 2], [10, 2], [[0.5, 1.5, 'g']])); f.items = [{ kind: 'box', x: 100 + 8.1 * P, y: 100 + 0.1 * P, w: 1.8 * P, h: 1.8 * P }]; assert.ok(reaches(map(f), 4, -3)); });
 test('an upper floor room with no doorway is joined to the rest, not opened to the drop', () => { const f = shut(); assert.equal(G.unseal(f, true), 1); assert.equal(f.walls[4].ops.filter(o => o.added).length, 1); });
+
+test('a double trace across the entrance needs a passage through both walls', () => {
+  const f = floor({ walls: [] });
+  for (const pad of [0, 0.36]) {
+    const corners = [[-pad, -pad], [6 + pad, -pad], [6 + pad, 5 + pad], [-pad, 5 + pad]];
+    corners.forEach((a, i) => f.walls.push(W(a, corners[(i + 1) % 4])));
+  }
+  assert.equal(G.unseal(f), 2);
+  assert.equal(G.unseal(f), 0);
+  const world = G.world(map(f)), p = { ...world.start };
+  for (let i = 0; i < 50; i++) G.move(world, p, p.dx * 0.08, p.dz * 0.08);
+  assert.ok(G.cell(world, world.inside[0], p.x, p.z));
+});
