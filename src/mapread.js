@@ -694,6 +694,18 @@
       });
       for (const w of S) w.ops = [];
       attachSymbols(S, symbols(wm.icon,W,H,th), ink, wallPix, W, H, th, clearance);
+      // A mullion can split off a short end of a long pane. Keep separate
+      // windows when there is a pier between them or both spans are substantial.
+      for (const w of S) {
+        for (let i = w.ops.length - 1; i > 0; i--) {
+          const a = w.ops[i-1], b = w.ops[i];
+          if (a.k !== 'w' || b.k !== 'w' || b.s - a.e >= th/2) continue;
+          const short = Math.min(a.e-a.s, b.e-b.s), long = Math.max(a.e-a.s, b.e-b.s);
+          if (short <= 2*th && short < long/3) {
+            w.ops.splice(i-1, 2, review({ k:'w', s:a.s, e:b.e }, Math.min(a.confidence, b.confidence)));
+          }
+        }
+      }
       // On reverse prints the two outlines of an exterior wall have a
       // darker channel between them. A bright sash fills that channel
       // for a short run, with the same hollow wall on either side.
