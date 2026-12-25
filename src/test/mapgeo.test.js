@@ -15,7 +15,7 @@ test('the door in reach is the one the player faces', () => { const w = G.world(
 test('a window does not let the player through', () => { const w = G.world(map()), p = walk(w, at(-2.2, -2), 0, -6); assert.ok(p.z > -4); });
 test('an open gap does', () => { const f = floor(); f.walls[4].ops = [{ s: 100, e: 200, k: 'g' }]; const p = walk(G.world(map(f)), at(-2, 2), 0, -4); assert.ok(p.z < -1.5); });
 test('the start is outside the front door, facing it', () => { const w = G.world(map()); assert.ok(Math.abs(w.start.x) < 0.3 && w.start.z > 5, JSON.stringify(w.start)); assert.ok(w.start.dz < -0.9); });
-test('with no way in from outside the start is inside', () => { const f = floor(); f.walls[2].ops = []; const w = G.world(map(f)); assert.ok(Math.abs(w.start.x) < 5 && Math.abs(w.start.z) < 4); });
+test('a house with no way in is given one, and the start is outside it', () => { const f = floor(); f.walls[2].ops = []; const w = G.world(map(f)); assert.ok(Math.abs(w.start.x) > 5 || Math.abs(w.start.z) > 4, JSON.stringify(w.start)); });
 const stairs = { x: 100 + 0.5 * P, y: 100 + 5 * P, w: 4 * P, h: 1 * P, up: 'e' };
 test('stairs lead to the next floor and back', () => {
   const w = G.world(map(floor({ stairs: [stairs] }), floor())), p = walk(w, at(-4.75, 1.5), 5.2, 0, 400); assert.ok(Math.abs(p.y - w.fh) < 0.05, `y ${p.y} x ${p.x}`); walk(w, p, -5, 0, 400); assert.ok(p.y < 0.3, `y ${p.y} x ${p.x}`);
@@ -36,3 +36,24 @@ test('two plans from one sheet share its scale', () => { const sq = (n, k) => ({
 const plan = L => ({ ppm: 100, th: 12, stairs: [], walls: L.map(([a, b, c, d]) => ({ a: [a, b], b: [c, d], ops: [] })) }), BOX = [[0, 0, 1000, 0], [1000, 0, 1000, 800], [1000, 800, 0, 800], [0, 800, 0, 0]];
 test('an upper floor lines up on its walls even when the one below has a porch', () => { const low = plan([...BOX, [400, 0, 400, 800], [400, 800, 400, 1100]]), up = plan([...BOX, [400, 0, 400, 800]]), W = G.world({ wallH: 2.4, floors: [low, up] }); assert.ok(Math.abs(W.floors[1].dz - W.floors[0].dz) < 0.02 && Math.abs(W.floors[1].dx - W.floors[0].dx) < 0.02, JSON.stringify([W.floors[0].dz, W.floors[1].dz])); });
 test('a wall drawn across the stairwell above does not block the stairs', () => { const low = plan(BOX), up = plan([...BOX, [300, 450, 700, 450]]); low.stairs = [{ x: 450, y: 300, w: 100, h: 300, up: 'n' }]; const W = G.world({ wallH: 2.4, floors: [low, up] }), s = W.stairs[0], p = { x: (s.x0 + s.x1) / 2, z: s.z1 + 0.5, y: 0 }; for (let i = 0; i < 60; i++) { G.move(W, p, 0, -0.08); G.settle(W, p, 0.03); } assert.ok(p.y > W.fh - 0.05, JSON.stringify(p)); assert.ok(p.z < s.z0); });
+
+// ---------- no plan may trap the player ----------
+const reaches = (map_, x, z) => { // flood the floor at the player's size from the start; can it get to (x, z)?
+  const w = G.world(map_), step = 0.1, seen = new Set(), todo = [[w.start.x, w.start.z]]; for (const d of w.doors) { d.open = true; d.k = 1; }
+  const clear = (a, b) => { const p = at(a, b); G.move(w, p, 0, 0); return Math.hypot(p.x - a, p.z - b) < 0.02; };
+  while (todo.length) { const [a, b] = todo.pop(); if (Math.hypot(a - x, b - z) < 0.25) return true; for (const [u, v] of [[step, 0], [-step, 0], [0, step], [0, -step]]) { const p = at(a, b); G.move(w, p, u, v); const k = Math.round(p.x / step) + ',' + Math.round(p.z / step); if (!seen.has(k) && Math.abs(p.x) < 8 && Math.abs(p.z) < 8 && Math.hypot(p.x - a, p.z - b) > step / 2) { seen.add(k); todo.push([p.x, p.z]); } } }
+  return false;
+};
+const shut = (...ops) => { const f = floor(); f.walls[4] = W([0, 4], [10, 4], ops); return f; };
+test('a room with no doorway is given one', () => { assert.ok(reaches(map(shut()), -2, -2)); });
+test('a room behind only an inside window can still be entered', () => { assert.ok(reaches(map(shut([2, 3.5, 'w'])), -2, -2)); });
+test('a doorway read too narrow to pass is widened', () => { assert.ok(reaches(map(shut([7, 7.45, 'd'])), -2, -2)); });
+test('furniture in the only doorway is taken out of the way', () => { const f = shut([7, 8, 'g']); f.items = [{ kind: 'cupboard', x: 100 + 6.8 * P, y: 100 + 3.8 * P, w: 1.4 * P, h: 0.5 * P }]; assert.ok(reaches(map(f), -2, -2)); });
+test('unsealing marks what it adds and does nothing the second time', () => { const f = shut(); assert.equal(G.unseal(f), 1); assert.ok(f.walls.flatMap(w => w.ops).some(o => o.added && o.doubt)); assert.equal(G.unseal(f), 0); });
+test('a house that is already open is left alone', () => { const f = floor(); assert.equal(G.unseal(f), 0); });
+test('you always start outside the house', () => {
+  const sealed = floor(); sealed.walls[2].ops = []; const open_ = floor(); open_.walls = open_.walls.slice(0, 2);
+  for (const f of [floor(), shut(), sealed, open_, shut([2, 3.5, 'w'])]) { const w = G.world(map(f)), p = w.start; assert.equal(G.cell(w, w.inside[0], p.x, p.z), 0, JSON.stringify(p)); const B = w.box; assert.ok(p.x < B.x0 || p.x > B.x1 || p.z < B.z0 || p.z > B.z1, 'clear of the building ' + JSON.stringify(p)); }
+});
+test('furniture that fills a small room is taken out', () => { const f = shut([7, 8, 'g']); f.walls.push(W([8, 0], [8, 2], []), W([8, 2], [10, 2], [[0.5, 1.5, 'g']])); f.items = [{ kind: 'box', x: 100 + 8.1 * P, y: 100 + 0.1 * P, w: 1.8 * P, h: 1.8 * P }]; assert.ok(reaches(map(f), 4, -3)); });
+test('an upper floor room with no doorway is joined to the rest, not opened to the drop', () => { const f = shut(); assert.equal(G.unseal(f, true), 1); assert.equal(f.walls[4].ops.filter(o => o.added).length, 1); });

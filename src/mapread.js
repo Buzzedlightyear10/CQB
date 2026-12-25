@@ -535,7 +535,41 @@
     for (const wall of walls) wall.ops.sort((a,b) => a.s-b.s);
   }
 
-  function read(img, { words = [], seg } = {}) {
+  // Many sellers draw a doorway with no leaf or arc: just one thin line across the gap, along the middle of the wall.
+  // Read as panes it becomes a window and shuts the room. Windows are drawn with two lines or more, or along a face.
+  function doorways({ walls, th }, ink, W, H) {
+    if (th < 12) return; // only where walls are clearly heavier than the pen: a thin line can't be mistaken for one
+    const R = Math.round(th * 0.65), size = Math.max(W, H), thin = Math.max(3, th * 0.25);
+    // the outer walls keep what they were read as: that is where windows drawn as one line are
+    const xs = walls.flatMap(w => [w.a[0], w.b[0]]), ys = walls.flatMap(w => [w.a[1], w.b[1]]), box = [[Math.min(...xs), Math.max(...xs)], [Math.min(...ys), Math.max(...ys)]];
+    for (const wall of walls) {
+      if ([0, 1].some(j => box[j].some(v => Math.abs(wall.a[j] - v) < th * 1.5 && Math.abs(wall.b[j] - v) < th * 1.5))) continue;
+      const L = segLen(wall); if (L < th * 3) continue; const [ux, uy] = dirOf(wall), n = Math.floor(L), kind = new Uint8Array(n + 1);
+      for (let d = 0; d <= n; d++) {
+        const x = wall.a[0] + ux * d, y = wall.a[1] + uy * d; let dark = 0, runs = 0, first = 0, last = 0, was = 0;
+        for (let o = -R; o <= R; o++) { const X = Math.round(x - uy * o), Y = Math.round(y + ux * o), v = X >= 0 && Y >= 0 && X < W && Y < H ? ink[Y * W + X] : 0; if (v) { dark++; if (!was) { runs++; first = o; } last = o; } was = v; }
+        kind[d] = dark >= th * 0.7 ? 2 : runs === 1 && last - first < thin && Math.abs(first + last) / 2 <= th * 0.25 ? 1 : 0;
+      }
+      // in a wall drawn mostly as a thin line, a thin line is the wall and not a way through it
+      let heavy = 0, fine = 0; for (const k of kind) if (k === 2) heavy++; else if (k === 1) fine++; if (heavy < fine) continue;
+      const solidBy = (d, step) => { for (let k = 1; k <= 5; k++) if (kind[d + step * k] === 2) return true; return false; };
+      for (let d = 1; d < n; d++) {
+        if (kind[d] !== 1) continue; let e = d; while (kind[e + 1] === 1) e++;
+        if (e - d >= th * 1.8 && e - d <= size * 0.12 && solidBy(d, -1) && solidBy(e, 1) && !wall.ops.some(o => o.k === 'd' && Math.min(e, o.e) - Math.max(d, o.s) > (e - d) * 0.7)) {
+          wall.ops = wall.ops.filter(o => o.e <= d || o.s >= e); wall.ops.push(review({ s: d, e: e + 1, k: 'g' }, 0.8)); wall.ops.sort((a, b) => a.s - b.s);
+        }
+        d = e;
+      }
+    }
+  }
+
+  function read(img, opts = {}) {
+    const got = readPlan(img, opts);
+    if (got.style === 'solid' && got.walls.length) doorways(got, inkOf(img), img.width, img.height);
+    return got;
+  }
+
+  function readPlan(img, { words = [], seg } = {}) {
     const W = img.width, H = img.height, none = { walls: [], th: 0, style: 'none', axis: 0 }; if (W < 40 || H < 40) return none;
     const ink = inkOf(img), size = Math.max(W, H); if (unphoto(ink, W, H) > 0.45) return none; /* a photograph, not a drawing */ unedge(ink, W, H); let cnt = 0; for (const v of ink) cnt += v; if (cnt < size * 0.3 || cnt > W * H * 0.6) return none;
     const model = seg && modelContext(seg, W, H);
