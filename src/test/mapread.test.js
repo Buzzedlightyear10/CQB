@@ -466,6 +466,27 @@ test('a negative mask rejects treads and small false blobs cannot replace them',
   assert.deepEqual(flights(lines, stairOptions([])), []);
   assert.deepEqual(flights(lines, stairOptions([[225, 210, 10, 10], [50, 50, 30, 180]])), []);
 });
+test('a sparse mask over a furnishing needs internal tread evidence', () => {
+  const opts = stairOptions([[200, 200, 120, 150]]);
+  for (let y = 201; y < 349; y++)
+    opts.seg.stairs.fill(0, y * 600 + 201, y * 600 + 250);
+  assert.deepEqual(flights([[200, 270, 320, 270]], opts), []);
+  // Four staggered treads are too few for the independent line finder.
+  const lines = treads(220, 4, 25, 215, 330);
+  assert.deepEqual(flights(lines), []);
+  assert.deepEqual(flights(lines, opts), [{ x: 200, y: 200, w: 120, h: 150, up: 'e', dn: false }]);
+});
+test('exterior step ends need two connecting edges and climb across them', () => {
+  const opts = { ...stairOptions([[120, 400, 45, 55], [330, 400, 45, 55]]),
+    walls: [{ a: [50, 50], b: [550, 380], ops: [] }] };
+  const edge = [120, 410, 375, 410];
+  assert.deepEqual(flights([edge], opts), []);
+  const lines = [edge, [120, 445, 375, 445]];
+  const [flight] = flights(lines, opts);
+  assert.equal(flight.up, 'n');
+  assert.equal(flight.w, 255);
+  assert.deepEqual(flights(lines, { ...opts, walls: [{ a: [50, 50], b: [550, 200], ops: [] }] }), []);
+});
 test('mask adds missing flights along their long axes and uses UP and DN at opposite ends', () => {
   const rects = [[100, 100, 210, 90], [420, 300, 90, 210]];
   const plain = flights([], stairOptions(rects));
