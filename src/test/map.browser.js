@@ -4,7 +4,16 @@
 // "look": the main menu, search and a passed test. "turn": turning the phone on every kind of page, the scroll film, and reduced motion.
 // "guide": the first-time guide, start to finish, on a computer and on a phone that is turned part way.
 const http = require('http'), fs = require('fs'), path = require('path'), assert = require('assert'), { chromium, devices } = require('playwright');
-const [,, site = path.join(__dirname, '../..'), only] = process.argv, TYPE = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/png', '.css': 'text/css', '.mp3': 'audio/mpeg', '.webmanifest': 'application/json' };
+// With no explicit site, exercise the checkout without changing published files.
+const [,, built, only] = process.argv;
+const site = built || fs.mkdtempSync(path.join(require('os').tmpdir(), 'map-browser-'));
+if (!built) {
+  process.on('exit', () => fs.rmSync(site, { recursive: true, force: true }));
+  require('child_process').execFileSync('python3', ['build.py', path.join(site, 'index.html')], {
+    cwd: path.join(__dirname, '..'), env: { ...process.env, AUDIO_FILES: site }
+  });
+}
+const TYPE = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/png', '.css': 'text/css', '.mp3': 'audio/mpeg', '.webmanifest': 'application/json' };
 const serve = () => new Promise(ok => { const s = http.createServer((q, r) => { let u = decodeURIComponent(q.url.split('?')[0]); if (u.endsWith('/')) u += 'index.html'; const f = u.startsWith('/t/') ? path.join(__dirname, u.slice(3)) : path.join(site, u); fs.readFile(f, (e, d) => { if (e) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'Content-Type': TYPE[path.extname(f)] || 'application/octet-stream', 'Content-Length': d.length }); r.end(q.method === 'HEAD' ? undefined : d); }); }).listen(0, () => ok(s)); });
 const step = (p, n) => p.evaluate(n => { const c = window.MapPlay.now(); for (let i = 0; i < n; i++) c.step(0.04); return { x: c.p.x, y: c.p.y, z: c.p.z, yaw: c.p.yaw }; }, n);
 const say = t => console.log('ok  ' + t);
@@ -14,12 +23,40 @@ async function start(b, base, { fresh, ...opts } = {}) {
   await p.addInitScript(() => { try { sessionStorage.setItem('cqb-lite', '1'); } catch (e) { } }); if (fresh) await p.addInitScript(() => Object.defineProperty(window, 'CQB3D', { get() { }, set() { } })); /* the guide does not need the 3D scene, which is slow to draw in a test */ else await p.addInitScript(() => { try { localStorage.setItem('cqb-guide-v1', '1'); } catch (e) { } });
   // the sample drawings, as files
   const t = await c.newPage(); await t.goto(base + '/t/plans.html'); const draw = async n => Buffer.from((await t.evaluate(n => make(n).canvas.toDataURL('image/png'), n)).split(',')[1], 'base64'), file = async (n, name = n) => ({ name: name + '.png', mimeType: 'image/png', buffer: await draw(n) });
-  const list = async () => { await p.goto(base + '/#/map'); await p.waitForSelector('.mb-drop'); }, up = async f => { await p.setInputFiles('#mbf', f); await p.waitForSelector('.mb-svg, .mb-err, .mb-page', { timeout: 40000 }); assert.deepEqual(await p.$$eval('.mb-page', e => e.map(x => x.textContent)), [], 'asked to choose'); assert.equal(await p.$('.mb-err'), null, 'upload failed'); };
+  const list = async () => { await p.goto(base + '/#/map'); await p.waitForSelector('.mb-drop'); }, up = async f => { await p.setInputFiles('#mbf', f); await p.waitForSelector('.mb-svg, .mb-err, .mb-page', { timeout: 120000 }); assert.deepEqual(await p.$$eval('.mb-page', e => e.map(x => x.textContent)), [], 'asked to choose'); assert.equal(await p.$('.mb-err'), null, 'upload failed'); };
   return { c, p, t, bad, file, list, up, size: () => p.$eval('.mb-scale', e => e.textContent), end: async () => { assert.deepEqual(bad, []); await c.close(); } };
 }
 const wide = s => +/([\d.]+) ×/.exec(s)[1];
 
 const JOBS = {
+  async model(b, base) {
+    const k = await start(b, base, { serviceWorkers: 'block' }), { p } = k;
+    await k.list();
+    assert.equal(await p.evaluate(async () => !!(await caches.match(new URL('mk/cubicasa_seg.onnx', location.href)))), false);
+    const run = () => p.evaluate(async () => {
+      const c = MapKit.canvas(339, 253), g = c.getContext('2d');
+      g.fillStyle = 'white'; g.fillRect(0, 0, 339, 253);
+      g.lineWidth = 9; g.strokeRect(36, 32, 260, 175);
+      const { room, icon } = await MapKit.segment(c, () => {});
+      return [room.length, icon.length, room.includes(2)];
+    });
+    assert.deepEqual(await run(), [339*253, 339*253, true]);
+    await k.c.setOffline(true);
+    assert.deepEqual(await run(), [339*253, 339*253, true]);
+    await k.c.setOffline(false);
+    await p.evaluate(async () => (await caches.open('cqb-mapkit-v1')).delete(new URL('mk/cubicasa_seg.onnx', location.href)));
+    await p.route('**/cubicasa_seg.onnx', route => route.fulfill({ status: 404 }));
+    await k.up([await k.file('metric')]);
+    assert.match(await k.size(), /Model unavailable/);
+    await k.list();
+    await p.evaluate(() => Object.defineProperty(navigator, 'connection', { value: { saveData: true } }));
+    p.once('dialog', d => d.dismiss());
+    await k.up([await k.file('metric')]);
+    assert.match(await k.size(), /Data Saver/);
+    await k.end();
+    say('real model runs offline and missing weights fall back to the basic reader');
+  },
+
   async edit(b, base) {
     const k = await start(b, base, { viewport: { width: 1200, height: 860 } }), { p } = k; await p.goto(base + '/'); if (await p.$('#cover button')) { await p.click('#cover button'); await p.waitForSelector('#cover', { state: 'detached' }).catch(() => { }); } await p.click('a[href="#/map"]'); await p.waitForSelector('.mb-drop'); say('the home page leads to Build a map');
     await k.up([await k.file('metric')]); assert.ok(Math.abs(wide(await k.size()) - 13.4) < 0.5, await k.size()); assert.match(await k.size(), /Read from/); say('a drawing with measurements sets its own size: ' + (await k.size()).trim());
