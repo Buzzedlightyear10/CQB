@@ -568,6 +568,8 @@
 
   function read(img, opts = {}) {
     const got = readPlan(img, opts);
+    // Ink-traced plans deliberately omit seg for fixtures. Still carry stair evidence.
+    if (!got.seg && opts.seg?.stairs) got.stairMask = opts.seg.stairs;
     if (got.style === 'solid' && got.walls.length) doorways(got, inkOf(img), img.width, img.height);
     return got;
   }
@@ -1182,8 +1184,84 @@
 
   // ---------- furniture ----------
   // Pieces drawn as clear boxes, inside the building and clear of the doors. What each one is comes from its size and the wall behind it.
+  function maskedFlights(lines, mask, W, H, ppm, bounds, pale) {
+    const area = q => q.w * q.h;
+    // Even a fragment can confirm a drawn run. Count actual foreground
+    // pixels so a hollow or L-shaped component cannot confirm its whole box.
+    const kept = lines.filter(q => {
+      let hits = 0;
+      for (let y = Math.max(0, Math.ceil(q.y)); y < Math.min(H, q.y + q.h); y++)
+        for (let x = Math.max(0, Math.ceil(q.x)); x < Math.min(W, q.x + q.w); x++)
+          hits += mask[y * W + x];
+      return hits >= area(q) * 0.08;
+    });
+    // Count distinct ink bands across the interior, ignoring the frame.
+    // Partial treads need not share endpoints or exact spacing here.
+    function bands(p, vertical, coverage = 1 / 3) {
+      const length = vertical ? p.w : p.h, across = vertical ? p.h : p.w;
+      let count = 0, on = false;
+      for (let i = Math.floor(length * 0.1); i < length * 0.9; i++) {
+        let dark = 0;
+        for (let j = 0; j < across; j++)
+          dark += pale[(p.y0 + (vertical ? j : i)) * W + p.x0 + (vertical ? i : j)];
+        const next = dark > across * coverage;
+        if (next && !on) count++;
+        on = next;
+      }
+      return count;
+    }
+    // On shallow entrance steps the model sometimes marks just the
+    // two ends. Join aligned fragments only across two drawn tread edges.
+    const ends = [];
+    function entrance(p, axis) {
+      const a = axis ? 'y0' : 'x0', b = axis ? 'x0' : 'y0';
+      const size = axis ? 'h' : 'w', depth = axis ? 'w' : 'h';
+      const centre = q => q[b] + q[depth] / 2;
+      const [lo, hi] = bounds[1 - axis];
+      if (centre(p) >= lo && centre(p) <= hi) return;
+      for (const q of ends) {
+        if (Math.abs(centre(q) - centre(p)) > ppm * 0.25) continue;
+        const start = Math.min(p[a], q[a]);
+        const span = Math.max(p[a] + p[size], q[a] + q[size]) - start;
+        if (span < ppm * 1.2 || span > ppm * 4 || span < 2 * Math.max(p[size], q[size])) continue;
+        const pad = Math.round(ppm * 0.12);
+        const edge = Math.max(0, Math.min(p[b], q[b]) - pad);
+        const end = Math.min(axis ? W : H, Math.max(p[b] + p[depth], q[b] + q[depth]) + pad);
+        const box = { [a]: start, [b]: edge, [size]: span, [depth]: end - edge };
+        if (bands(box, !!axis, 0.75) >= 2) return box;
+      }
+    }
+    for (let p of parts(mask, W, H).list) {
+      if (!p) continue;
+      const short = Math.min(p.w, p.h) / ppm, long = Math.max(p.w, p.h) / ppm;
+      const fill = p.n / area(p);
+      if (short < 0.25 || short > 4 || long > 8 || fill < 0.5) continue;
+      let joined;
+      if (short < 0.6 || long < 0.75) {
+        if (long > 1 || ends.length >= 64) continue;
+        joined = entrance(p, 0) || entrance(p, 1);
+        if (!joined) { ends.push(p); continue; }
+        p = joined;
+      }
+      const x = p.x0, y = p.y0, cx = x + p.w / 2, cy = y + p.h / 2;
+      const gap = Math.max(bounds[0][0] - cx, cx - bounds[0][1], bounds[1][0] - cy, cy - bounds[1][1]);
+      // Exterior flights may sit just beyond the traced walls.
+      if (gap > ppm * 1.5) continue;
+      const across = bands(p, true), down = bands(p, false);
+      // A small patch on bedding or a shower can otherwise erase the item.
+      if (!joined && Math.max(across, down) < 3 && (gap > 0 || (fill < 0.75 && short < 1.8))) continue;
+      if (kept.some(q => Math.min(x + p.w, q.x + q.w) > Math.max(x, q.x) &&
+                         Math.min(y + p.h, q.y + q.h) > Math.max(y, q.y))) continue;
+      // Paired runs may be wider than their travel. Trust a clear tread
+      // axis on compact flights, otherwise retain the long-axis fallback.
+      const clear = long < short * 1.5 && Math.max(across, down) >= 4 && Math.abs(across - down) >= 3;
+      kept.push({ x, y, w: p.w, h: p.h, long: joined ? p.w < p.h : clear ? across > down : p.w > p.h });
+    }
+    return kept;
+  }
+
   // A flight of stairs: a ladder of level or upright lines, evenly spaced about a step apart. up: which way it climbs, from the UP or DN beside it
-  function stairs({ walls, ink, ppm, width: W, height: H, words = [] }) {
+  function stairs({ walls, ink, seg, stairMask = seg?.stairs, ppm, width: W, height: H, words = [] }) {
     if (!walls.length || !(ppm > 0) || !ink) return []; const X = walls.flatMap(w => [w.a[0], w.b[0]]), Y = walls.flatMap(w => [w.a[1], w.b[1]]), B = [[Math.min(...X), Math.max(...X)], [Math.min(...Y), Math.max(...Y)]], out = [], pale = ink.pale || ink;
     for (let o = 0; o < 2; o++) { // o = 0: level treads, stacked down the page
       const [a0, a1] = B[o], [b0, b1] = B[1 - o], at = (a, b) => pale[o ? a * W + b : b * W + a], lo = ppm * 0.6, hi = ppm * 1.9, L = [];
@@ -1226,7 +1304,8 @@
           if (low !== high) landing = o ? (low ? 'w' : 'e') : (low ? 'n' : 's');
         }
         run.forEach(t => used.add(t)); out.push(o ? { x: r, y: p, w: e - r, h: q - p, long: 1, landing } : { x: p, y: r, w: q - p, h: e - r, long: 0, landing }); } }
-    const A = q => q.w * q.h; out.sort((p, q) => A(q) - A(p)); return out.filter((q, i) => !out.slice(0, i).some(p => Math.min(p.x + p.w, q.x + q.w) > Math.max(p.x, q.x) && Math.min(p.y + p.h, q.y + q.h) > Math.max(p.y, q.y))).slice(0, 6).map(q => {
+    const candidates = stairMask?.length === W * H ? maskedFlights(out, stairMask, W, H, ppm, B, pale) : out;
+    const A = q => q.w * q.h; candidates.sort((p, q) => A(q) - A(p)); return candidates.filter((q, i) => !candidates.slice(0, i).some(p => Math.min(p.x + p.w, q.x + q.w) > Math.max(p.x, q.x) && Math.min(p.y + p.h, q.y + q.h) > Math.max(p.y, q.y))).slice(0, 6).map(q => {
       let up = q.landing || (q.long ? 'e' : 'n'), dn = false, bd = ppm * 1.6; for (const w of words) { const u = /^\W*up\W*$/i.test(w.text), d = /^\W*(dn|down)\W*$/i.test(w.text); if (!u && !d) continue; const cx = (w.x0 + w.x1) / 2, cy = (w.y0 + w.y1) / 2, gap = hyp(Math.max(q.x - cx, cx - q.x - q.w, 0), Math.max(q.y - cy, cy - q.y - q.h, 0)); if (gap > bd) continue; bd = gap; dn = d; const start = q.long ? cx < q.x + q.w / 2 : cy < q.y + q.h / 2; up = q.long ? (start === u ? 'e' : 'w') : (start === u ? 's' : 'n'); }
       return { x: Math.round(q.x), y: Math.round(q.y), w: Math.round(q.w), h: Math.round(q.h), up, dn }; });
   }

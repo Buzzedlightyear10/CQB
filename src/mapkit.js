@@ -31,9 +31,14 @@
         const result = await session.run({ image: new ort.Tensor('float32', input, [1,3,H,W]) });
         const scores = result.seg.data;
         function classes(start, end) {
+          // A single channel is an independent binary logit.
           const small = new Uint8Array(w * h), full = new Uint8Array(width * height);
           for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
             const i = y * W + x;
+            if (end === start + 1) {
+              small[y * w + x] = scores[start * plane + i] > 0;
+              continue;
+            }
             let best = start;
             for (let c = start + 1; c < end; c++) if (scores[c * plane + i] > scores[best * plane + i]) best = c;
             small[y * w + x] = best - start;
@@ -45,15 +50,24 @@
           return full;
         }
         const room = classes(0,12), icon = classes(12,23);
-        self.postMessage({ room, icon }, [room.buffer, icon.buffer]);
+        const seg = { room, icon }, buffers = [room.buffer, icon.buffer];
+        if (result.seg.dims[1] === 24) {
+          seg.stairs = classes(23,24);
+          buffers.push(seg.stairs.buffer);
+        }
+        self.postMessage(seg, buffers);
       } catch (error) { self.postMessage({ error: String(error) }); }
     };
   }
 
   async function segment(source, tell) {
     tell('Loading the floor plan model', 0.22);
-    const files = ['ort.wasm.min.js', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm', 'cubicasa_seg.onnx'];
-    const [runtime, module, binary, model] = await Promise.all(files.map(f => have(f, true)));
+    // cubicasa_seg2 is the same model with a stairs output added. A phone that saved the earlier one and is offline
+    // goes on using it (no stairs from it) until the new one has been fetched; then the old copy is dropped.
+    const files = ['ort.wasm.min.js', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm'];
+    const [runtime, module, binary, model] = await Promise.all([...files.map(f => have(f, true)),
+      have('cubicasa_seg2.onnx', true).then(m => { if ('caches' in window) caches.open('cqb-mapkit-v1').then(c => c.delete(BASE + 'cubicasa_seg.onnx')).catch(() => { }); return m; },
+        async e => { const old = 'caches' in window && await (await caches.open('cqb-mapkit-v1')).match(BASE + 'cubicasa_seg.onnx'); if (!old) throw e; return old.blob(); })]);
     tell('Recognising rooms and openings', 0.3);
     const { width, height } = source, k = Math.min(1, 1024 / Math.max(width, height));
     const c = canvas(width * k, height * k);

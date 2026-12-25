@@ -440,12 +440,63 @@ test('a gap with one thin line along its middle is a doorway, not a window', () 
 });
 
 // ---------- stairs ----------
-const flights = lines => {
+const flights = (lines, options = {}) => {
   const W = 600, H = 600, ink = new Uint8Array(W * H), box = [[10, 10], [590, 10], [590, 590], [10, 590]];
   for (const [x0, y0, x1, y1] of lines) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) ink[y * W + x] = 1;
-  return R.stairs({ walls: box.map((a, i) => ({ a, b: box[(i + 1) % 4], ops: [] })), ink, ppm: 100, width: W, height: H });
+  return R.stairs({ walls: box.map((a, i) => ({ a, b: box[(i + 1) % 4], ops: [] })), ink, ppm: 100, width: W, height: H, ...options });
 };
 const treads = (from, n, step, a, z) => Array.from({ length: n }, (_, i) => [from + i * step, a, from + i * step, z]);
+function stairOptions(rects, words = []) {
+  const stairs = new Uint8Array(600 * 600);
+  for (const [x, y, w, h] of rects)
+    for (let row = y; row < y + h; row++) stairs.fill(1, row * 600 + x, row * 600 + x + w);
+  return { seg: { stairs }, words };
+}
+test('partial mask preserves tread geometry and landing direction, absent mask preserves legacy results', () => {
+  const lines = [...treads(200, 10, 27, 200, 440), [100, 320, 443, 320]];
+  const drawn = flights(lines);
+  assert.equal(drawn[0].up, 'w');
+  assert.deepEqual(flights(lines, stairOptions([[210, 220, 190, 170]])), drawn);
+  assert.deepEqual(flights(lines, { seg: {} }), drawn);
+  assert.deepEqual(flights(lines, { seg: { stairs: new Uint8Array(1) } }), drawn);
+});
+test('a negative mask rejects treads and small false blobs cannot replace them', () => {
+  const lines = treads(200, 10, 27, 200, 300);
+  assert.equal(flights(lines).length, 1);
+  assert.deepEqual(flights(lines, stairOptions([])), []);
+  assert.deepEqual(flights(lines, stairOptions([[225, 210, 10, 10], [50, 50, 30, 180]])), []);
+});
+test('a sparse mask over a furnishing needs internal tread evidence', () => {
+  const opts = stairOptions([[200, 200, 120, 150]]);
+  for (let y = 201; y < 349; y++)
+    opts.seg.stairs.fill(0, y * 600 + 201, y * 600 + 250);
+  assert.deepEqual(flights([[200, 270, 320, 270]], opts), []);
+  // Four staggered treads are too few for the independent line finder.
+  const lines = treads(220, 4, 25, 215, 330);
+  assert.deepEqual(flights(lines), []);
+  assert.deepEqual(flights(lines, opts), [{ x: 200, y: 200, w: 120, h: 150, up: 'e', dn: false }]);
+});
+test('exterior step ends need two connecting edges and climb across them', () => {
+  const opts = { ...stairOptions([[120, 400, 45, 55], [330, 400, 45, 55]]),
+    walls: [{ a: [50, 50], b: [550, 380], ops: [] }] };
+  const edge = [120, 410, 375, 410];
+  assert.deepEqual(flights([edge], opts), []);
+  const lines = [edge, [120, 445, 375, 445]];
+  const [flight] = flights(lines, opts);
+  assert.equal(flight.up, 'n');
+  assert.equal(flight.w, 255);
+  assert.deepEqual(flights(lines, { ...opts, walls: [{ a: [50, 50], b: [550, 200], ops: [] }] }), []);
+});
+test('mask adds missing flights along their long axes and uses UP and DN at opposite ends', () => {
+  const rects = [[100, 100, 210, 90], [420, 300, 90, 210]];
+  const plain = flights([], stairOptions(rects));
+  assert.deepEqual(plain, [{ x: 100, y: 100, w: 210, h: 90, up: 'e', dn: false },
+                           { x: 420, y: 300, w: 90, h: 210, up: 'n', dn: false }]);
+  const words = [{ text: 'UP', x0: 300, x1: 320, y0: 130, y1: 150 },
+                 { text: 'DN', x0: 450, x1: 470, y0: 500, y1: 520 }];
+  assert.deepEqual(flights([], stairOptions(rects, words)),
+    [{ ...plain[0], up: 'w' }, { ...plain[1], up: 's', dn: true }]);
+});
 test('two flights side by side, their treads drawn as one line across both, are found', () => {
   const got = flights([...treads(200, 10, 27, 200, 440), [100, 320, 443, 320]]);
   assert.equal(got.length, 1, JSON.stringify(got)); assert.ok(Math.abs(got[0].w - 243) < 6 && Math.abs(got[0].h - 240) < 6, JSON.stringify(got));
@@ -508,4 +559,13 @@ test('a bright sash interrupts the hollow exterior wall on a reverse print', () 
   const windows = got.walls.flatMap(w => w.ops.filter(o => o.k === 'w'));
   assert.equal(windows.length, 1);
   assert.ok(windows[0].doubt && Math.abs(windows[0].e - windows[0].s - 78) < 5);
+});
+
+test('ink-traced walls retain the stair mask without enabling model fixtures', () => {
+  const { sheet, ppm } = house('solid'), { width, height } = sheet, n = width * height;
+  const x = width >> 1, y = height >> 1, stairs = new Uint8Array(n);
+  for (let i = y; i < y + 2 * ppm; i++) stairs.fill(1, i * width + x, i * width + x + ppm);
+  const got = R.read(sheet, { seg: { stairs, room: new Uint8Array(n), icon: new Uint8Array(n) } });
+  assert.equal(got.seg, undefined);
+  assert.deepEqual(R.stairs({ ...got, ppm, width, height }), [{ x, y, w: ppm, h: 2 * ppm, up: 'n', dn: false }]);
 });
