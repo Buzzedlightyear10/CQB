@@ -438,3 +438,31 @@ test('a gap with one thin line along its middle is a doorway, not a window', () 
   const mid = ops.filter(o => Math.abs(o.x - 450) < 20);
   assert.deepEqual(mid.map(o => o.k), ['g'], JSON.stringify(ops));
 });
+
+// ---------- stairs ----------
+const flights = lines => {
+  const W = 600, H = 600, ink = new Uint8Array(W * H), box = [[10, 10], [590, 10], [590, 590], [10, 590]];
+  for (const [x0, y0, x1, y1] of lines) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) ink[y * W + x] = 1;
+  return R.stairs({ walls: box.map((a, i) => ({ a, b: box[(i + 1) % 4], ops: [] })), ink, ppm: 100, width: W, height: H });
+};
+const treads = (from, n, step, a, z) => Array.from({ length: n }, (_, i) => [from + i * step, a, from + i * step, z]);
+test('two flights side by side, their treads drawn as one line across both, are found', () => {
+  const got = flights([...treads(200, 10, 27, 200, 440), [100, 320, 443, 320]]);
+  assert.equal(got.length, 1, JSON.stringify(got)); assert.ok(Math.abs(got[0].w - 243) < 6 && Math.abs(got[0].h - 240) < 6, JSON.stringify(got));
+});
+test('outlines on a bed that do not line up are no staircase', () => {
+  assert.deepEqual(flights([[72, 100, 145, 101], [90, 130, 163, 131], [72, 155, 143, 156], [72, 182, 142, 183], [90, 209, 163, 210], [72, 236, 145, 237]]), []);
+});
+test('a tiled floor is no staircase', () => {
+  const tiles = []; for (let i = 0; i <= 8; i++) tiles.push([200 + i * 30, 200, 200 + i * 30, 440], [200, 200 + i * 30, 440, 200 + i * 30]);
+  assert.deepEqual(flights(tiles), []);
+});
+test('treads that run into the walls at their ends are measured to the wall face', () => {
+  const walls = [[150, 180, 470, 199], [150, 441, 470, 460]], into = treads(200, 10, 27, 200, 440).map(([x0, , x1], i) => [x0, i % 2 ? 182 : 196, x1, i % 3 ? 458 : 444]);
+  const got = flights([...walls, ...into, [100, 320, 443, 320]]);
+  assert.equal(got.length, 1, JSON.stringify(got)); assert.ok(Math.abs(got[0].h - 240) < 8, JSON.stringify(got));
+});
+test('a measurement printed over one tread does not cut the flight in two', () => {
+  const lines = treads(200, 10, 27, 200, 440).filter((_, i) => i !== 4), got = flights([...lines, [308, 200, 308, 250], [308, 265, 308, 440], [100, 320, 443, 320]]);
+  assert.equal(got.length, 1, JSON.stringify(got)); assert.ok(Math.abs(got[0].w - 243) < 6, JSON.stringify(got));
+});
