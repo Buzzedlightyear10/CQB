@@ -70,3 +70,10 @@ test('a double trace across the entrance needs a passage through both walls', ()
   for (let i = 0; i < 50; i++) G.move(world, p, p.dx * 0.08, p.dz * 0.08);
   assert.ok(G.cell(world, world.inside[0], p.x, p.z));
 });
+
+test('a narrow pocket behind a table is cleared without cutting a wall', () => {
+  const f = floor({ items: [{ x: 141, y: 105, w: 25, h: 107, kind: 'table' }] });
+  f.walls.push(W([0, 2.3], [2, 2.3]));
+  assert.equal(G.unseal(f), 0);
+  assert.equal(f.items.length, 0);
+});

@@ -72,7 +72,10 @@
     for (let k = 0; k < m.length; k++) {
       if (m[k]) continue; const id = list.length; let n = 0, ax = nx, bx = 0, az = nz, bz = 0; m[k] = id; todo.push(k);
       while (todo.length) { const i = todo.pop(), a = i % nx, z = (i - a) / nx; n++; if (a < ax) ax = a; if (a > bx) bx = a; if (z < az) az = z; if (z > bz) bz = z; for (const [d, ok] of [[1, a < nx - 1], [-1, a > 0], [nx, z < nz - 1], [-nx, z > 0]]) if (ok && !m[i + d]) { m[i + d] = id; todo.push(i + d); } }
-      list.push({ id, n, room: n * STEPC * STEPC >= 0.35 && Math.min(bx - ax, bz - az) >= 2 });
+      // A strip behind furniture can lose a row of cells to rounding.
+      // Allow a one-cell margin when clearing items, never when cutting walls.
+      const area = n * STEPC * STEPC, span = Math.min(bx - ax, bz - az);
+      list.push({ id, n, room: items ? area >= 0.25 && span >= 1 : area >= 0.35 && span >= 2 });
     }
     const at = (x, y) => { const a = Math.floor((x - x0) / c), z = Math.floor((y - z0) / c); return a < 0 || z < 0 || a >= nx || z >= nz ? 0 : Math.max(0, m[z * nx + a]); };
     return { list, at, m, nx, c, x0, z0, th };
