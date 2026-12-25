@@ -62,8 +62,12 @@
 
   async function segment(source, tell) {
     tell('Loading the floor plan model', 0.22);
-    const files = ['ort.wasm.min.js', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm', 'cubicasa_seg.onnx'];
-    const [runtime, module, binary, model] = await Promise.all(files.map(f => have(f, true)));
+    // cubicasa_seg2 is the same model with a stairs output added. A phone that saved the earlier one and is offline
+    // goes on using it (no stairs from it) until the new one has been fetched; then the old copy is dropped.
+    const files = ['ort.wasm.min.js', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm'];
+    const [runtime, module, binary, model] = await Promise.all([...files.map(f => have(f, true)),
+      have('cubicasa_seg2.onnx', true).then(m => { if ('caches' in window) caches.open('cqb-mapkit-v1').then(c => c.delete(BASE + 'cubicasa_seg.onnx')).catch(() => { }); return m; },
+        async e => { const old = 'caches' in window && await (await caches.open('cqb-mapkit-v1')).match(BASE + 'cubicasa_seg.onnx'); if (!old) throw e; return old.blob(); })]);
     tell('Recognising rooms and openings', 0.3);
     const { width, height } = source, k = Math.min(1, 1024 / Math.max(width, height));
     const c = canvas(width * k, height * k);

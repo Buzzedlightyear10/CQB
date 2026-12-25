@@ -5,3 +5,4 @@ Copyright (c) 2019
 
 You should have received a copy of the license along with this
 work. If not, see <http://creativecommons.org/licenses/by-nc/4.0/>.
+cubicasa_seg2.onnx: CubiCasa5K weights (stored as half precision) plus a small stairs output trained on the CubiCasa5K dataset.

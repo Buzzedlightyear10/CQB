@@ -32,7 +32,7 @@ const JOBS = {
   async model(b, base) {
     const k = await start(b, base, { serviceWorkers: 'block' }), { p } = k;
     await k.list();
-    assert.equal(await p.evaluate(async () => !!(await caches.match(new URL('mk/cubicasa_seg.onnx', location.href)))), false);
+    assert.equal(await p.evaluate(async () => !!(await caches.match(new URL('mk/cubicasa_seg2.onnx', location.href)))), false);
     const run = dark => p.evaluate(async dark => {
       const c = MapKit.canvas(339, 253), g = c.getContext('2d');
       g.fillStyle = dark ? '#104078' : 'white'; g.fillRect(0, 0, 339, 253);
@@ -48,8 +48,8 @@ const JOBS = {
     await k.c.setOffline(true);
     assert.deepEqual(await run(true), [339*253, 339*253, light[2], 16]);
     await k.c.setOffline(false);
-    await p.evaluate(async () => (await caches.open('cqb-mapkit-v1')).delete(new URL('mk/cubicasa_seg.onnx', location.href)));
-    await p.route('**/cubicasa_seg.onnx', route => route.fulfill({ status: 404 }));
+    await p.evaluate(async () => (await caches.open('cqb-mapkit-v1')).delete(new URL('mk/cubicasa_seg2.onnx', location.href)));
+    await p.route('**/cubicasa_seg2.onnx', route => route.fulfill({ status: 404 }));
     await k.up([await k.file('metric')]);
     assert.match(await k.size(), /Model unavailable/);
     await k.list();
