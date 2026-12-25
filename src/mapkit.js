@@ -31,9 +31,14 @@
         const result = await session.run({ image: new ort.Tensor('float32', input, [1,3,H,W]) });
         const scores = result.seg.data;
         function classes(start, end) {
+          // A single channel is an independent binary logit.
           const small = new Uint8Array(w * h), full = new Uint8Array(width * height);
           for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
             const i = y * W + x;
+            if (end === start + 1) {
+              small[y * w + x] = scores[start * plane + i] > 0;
+              continue;
+            }
             let best = start;
             for (let c = start + 1; c < end; c++) if (scores[c * plane + i] > scores[best * plane + i]) best = c;
             small[y * w + x] = best - start;
@@ -45,7 +50,12 @@
           return full;
         }
         const room = classes(0,12), icon = classes(12,23);
-        self.postMessage({ room, icon }, [room.buffer, icon.buffer]);
+        const seg = { room, icon }, buffers = [room.buffer, icon.buffer];
+        if (result.seg.dims[1] === 24) {
+          seg.stairs = classes(23,24);
+          buffers.push(seg.stairs.buffer);
+        }
+        self.postMessage(seg, buffers);
       } catch (error) { self.postMessage({ error: String(error) }); }
     };
   }
