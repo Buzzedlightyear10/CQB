@@ -60,7 +60,7 @@
   // the floor at the player's size, cut into the pieces that can be walked without passing a wall
   function areas(f, items, shut) {
     const p = f.ppm, th = f.th ? clamp(f.th / p, 0.1, 0.35) : 0.15, c = STEPC * p, b = boxOf(f.walls), x0 = b.x0 - p, z0 = b.z0 - p, nx = Math.ceil((b.x1 - b.x0 + 2 * p) / c) + 1, nz = Math.ceil((b.z1 - b.z0 + 2 * p) / c) + 1, m = new Int32Array(nx * nz);
-    const solid = (x, y, ux, uy, hl, ht) => { const rr = (R - 0.03) * p, ex = Math.abs(ux) * hl + Math.abs(uy) * ht + rr, ey = Math.abs(uy) * hl + Math.abs(ux) * ht + rr; for (let j = Math.max(0, Math.floor((y - ey - z0) / c)); j < Math.min(nz, Math.ceil((y + ey - z0) / c)); j++) for (let i = Math.max(0, Math.floor((x - ex - x0) / c)); i < Math.min(nx, Math.ceil((x + ex - x0) / c)); i++) { const dx = x0 + (i + 0.5) * c - x, dy = z0 + (j + 0.5) * c - y, a = Math.max(0, Math.abs(dx * ux + dy * uy) - hl), n = Math.max(0, Math.abs(dy * ux - dx * uy) - ht); if (a * a + n * n < rr * rr) m[j * nx + i] = -1; } };
+    const solid = (x, y, ux, uy, hl, ht) => { const rr = R * p, ex = Math.abs(ux) * hl + Math.abs(uy) * ht + rr, ey = Math.abs(uy) * hl + Math.abs(ux) * ht + rr; for (let j = Math.max(0, Math.floor((y - ey - z0) / c)); j < Math.min(nz, Math.ceil((y + ey - z0) / c)); j++) for (let i = Math.max(0, Math.floor((x - ex - x0) / c)); i < Math.min(nx, Math.ceil((x + ex - x0) / c)); i++) { const dx = x0 + (i + 0.5) * c - x, dy = z0 + (j + 0.5) * c - y, a = Math.max(0, Math.abs(dx * ux + dy * uy) - hl), n = Math.max(0, Math.abs(dy * ux - dx * uy) - ht); if (a * a + n * n < rr * rr) m[j * nx + i] = -1; } };
     for (const w of f.walls) {
       const L = len(w); if (L <= p * 0.05) continue; const ux = (w.b[0] - w.a[0]) / L, uy = (w.b[1] - w.a[1]) / L, t = th * p / 2; let cur = -t;
       const piece = (s, e) => { if (e - s < 0.5) return; const [x, y] = along(w, (s + e) / 2); solid(x, y, ux, uy, (e - s) / 2, t); };
@@ -72,7 +72,10 @@
     for (let k = 0; k < m.length; k++) {
       if (m[k]) continue; const id = list.length; let n = 0, ax = nx, bx = 0, az = nz, bz = 0; m[k] = id; todo.push(k);
       while (todo.length) { const i = todo.pop(), a = i % nx, z = (i - a) / nx; n++; if (a < ax) ax = a; if (a > bx) bx = a; if (z < az) az = z; if (z > bz) bz = z; for (const [d, ok] of [[1, a < nx - 1], [-1, a > 0], [nx, z < nz - 1], [-nx, z > 0]]) if (ok && !m[i + d]) { m[i + d] = id; todo.push(i + d); } }
-      list.push({ id, n, room: n * STEPC * STEPC >= 0.35 && Math.min(bx - ax, bz - az) >= 2 });
+      // A strip behind furniture can lose a row of cells to rounding.
+      // Allow a one-cell margin when clearing items, never when cutting walls.
+      const area = n * STEPC * STEPC, span = Math.min(bx - ax, bz - az);
+      list.push({ id, n, room: items ? area >= 0.25 && span >= 1 : area >= 0.35 && span >= 2 });
     }
     const at = (x, y) => { const a = Math.floor((x - x0) / c), z = Math.floor((y - z0) / c); return a < 0 || z < 0 || a >= nx || z >= nz ? 0 : Math.max(0, m[z * nx + a]); };
     return { list, at, m, nx, c, x0, z0, th };
@@ -93,9 +96,10 @@
     const p = f.ppm, step = STEPC * p, reachOut = (G.th / 2 + R + 0.15) * p; let best = null;
     for (const w of f.walls) {
       const L = len(w); if (L < WIDE * p) continue; const nx = -(w.b[1] - w.a[1]) / L, ny = (w.b[0] - w.a[0]) / L; let run = null;
-      const done = () => { if (run && run.e - run.s >= (WIDE - 0.45) * p) { const win = (w.ops || []).find(o => o.k === 'w' && o.s < run.e && o.e > run.s), score = (run.other === out && seed !== out ? 0 : run.other === out ? 1000 : 2000) + (win ? 500 : 0) + (run.e - run.s) / p; if (!best || score > best.score) best = { w, run, win, score }; } run = null; };
+      const done = () => { if (run && run.e - run.s >= 0.15 * p) { const win = (w.ops || []).find(o => o.k === 'w' && o.s < run.e && o.e > run.s), score = (run.other === out && seed !== out ? 0 : run.other === out ? 1000 : 2000) + (win ? 500 : 0) + (run.e - run.s) / p; if (!best || score > best.score) best = { w, run, win, score }; } run = null; };
       for (let d = 0; d <= L; d += step) {
         const [x, y] = along(w, d), a = G.at(x + nx * reachOut, y + ny * reachOut), b = G.at(x - nx * reachOut, y - ny * reachOut);
+        if ((w.ops || []).some(o => o.k !== 'w' && d >= o.s && d <= o.e)) { done(); continue; }
         const ra = a && G.list[a].room, rb = b && G.list[b].room, other = a === seed && rb && b !== seed ? a : b === seed && ra && a !== seed ? b : 0;
         let into = other ? (other === a ? b : a) : 0; if (upper && into === out) into = 0; /* never a door onto the drop */
         if (!into || (run && run.into !== into)) done(); if (into) { if (!run) run = { s: d, e: d, into, other }; else run.e = d; }
@@ -103,6 +107,47 @@
       done();
     }
     return best;
+  }
+  // Two parallel traces of one wall can be too far apart for the normal
+  // probe, yet too close for a player to stand between them. Find the
+  // shortest straight crossing from a stranded room back to open ground.
+  function bridge(f, G, seed) {
+    const { m, nx, list } = G;
+    const paths = [], limit = Math.ceil(2 / STEPC);
+    for (let i = 0; i < m.length; i++) {
+      if (m[i] <= 0 || m[i] === seed || !list[m[i]].room) continue;
+      for (const d of [1, -1, nx, -nx]) {
+        if (m[i + d] !== -1) continue;
+        for (let k = 2; k <= limit; k++) {
+          const j = i + d * k;
+          if (m[j] === -1) continue;
+          if (m[j] === seed && k * STEPC >= 2 * R + G.th) paths.push({ i, j, k });
+          break;
+        }
+      }
+    }
+    paths.sort((a, b) => a.k - b.k);
+    for (const path of paths) {
+      const cuts = cross(f, G, [path.i, path.j]);
+      if (cuts) return cuts;
+    }
+    return 0;
+  }
+  function cross(f, { nx, c, x0, z0 }, best) {
+    const [[x, y], [u, v]] = best.map(i => [x0 + (i % nx + 0.5) * c, z0 + (Math.floor(i / nx) + 0.5) * c]);
+    let added = 0;
+    for (const w of f.walls) {
+      const L = len(w), dx = (w.b[0] - w.a[0]) / L, dy = (w.b[1] - w.a[1]) / L;
+      const normal = (a, b) => (a - w.a[0]) * dy - (b - w.a[1]) * dx;
+      const a = normal(x, y), b = normal(u, v);
+      if (a * b >= 0 || L < 0.05 * f.ppm) continue;
+      const t = a / (a - b), mid = (x + t * (u - x) - w.a[0]) * dx + (y + t * (v - y) - w.a[1]) * dy;
+      if (mid < 0 || mid > L || (w.ops || []).some(o => o.k !== 'w' && mid >= o.s && mid <= o.e)) continue;
+      const wide = Math.min(L, WAY * f.ppm), s = clamp(mid - wide / 2, 0, L - wide);
+      open(w, s, s + wide, { added: true, doubt: true });
+      added++;
+    }
+    return added;
   }
   function unseal(f, upper) {
     if (!f || !(f.ppm > 0) || !f.walls || f.walls.length < 3) return 0; widen(f); clearDoorways(f); let added = 0;
@@ -118,8 +163,13 @@
       // a ground floor nobody can get into has nothing joined to the outside
       const inside = !upper && G.list.some(r => r && r.room && r.id !== out), closed = inside && !G.list.some(r => r && r.room && r.id !== out && r.id === seed) && lost && !entered(f, G, out);
       if (!lost && !closed) break;
-      const best = wayIn(f, G, seed, out, upper); if (!best) break;
-      const { w, run, win } = best, L = len(w), wide = Math.min(WAY * f.ppm, L), mid = win ? (win.s + win.e) / 2 : (run.s + run.e) / 2, s = clamp(mid - wide / 2, 0, L - wide);
+      const best = wayIn(f, G, seed, out, upper); if (!best) {
+        const cuts = upper ? 0 : bridge(f, G, seed);
+        if (!cuts) break;
+        added += cuts;
+        continue;
+      }
+      const { w, run, win } = best, L = len(w), wide = Math.min(WAY * f.ppm, L), mid = win ? clamp((win.s + win.e) / 2, run.s, run.e) : (run.s + run.e) / 2, s = clamp(mid - wide / 2, 0, L - wide);
       open(w, s, s + wide, { added: true, doubt: true }); added++;
     }
     // furniture must not wall a room off either

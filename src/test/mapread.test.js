@@ -466,3 +466,46 @@ test('a measurement printed over one tread does not cut the flight in two', () =
   const lines = treads(200, 10, 27, 200, 440).filter((_, i) => i !== 4), got = flights([...lines, [308, 200, 308, 250], [308, 265, 308, 440], [100, 320, 443, 320]]);
   assert.equal(got.length, 1, JSON.stringify(got)); assert.ok(Math.abs(got[0].w - 243) < 6, JSON.stringify(got));
 });
+
+test('a centre divider extending into a landing indicates the direction of a double flight', () => {
+  const got = flights([...treads(200, 10, 27, 200, 440), [100, 320, 443, 320]]);
+  assert.equal(got[0].up, 'w');
+});
+
+test('closely spaced hatching cannot be sampled every other line to make stairs', () => {
+  assert.deepEqual(flights(treads(100, 24, 13, 150, 250)), []);
+});
+
+test('two shaded pillows against a wall complete a separate duvet outline', () => {
+  const width = 400, height = 400, ink = new Uint8Array(width * height);
+  const fill = (x, y, w, h) => {
+    for (let j = y; j < y + h; j++) ink.fill(1, j * width + x, j * width + x + w);
+  };
+  fill(54, 108, 52, 70);
+  fill(54, 192, 52, 70);
+  fill(120, 100, 125, 2);
+  fill(120, 268, 125, 2);
+  fill(120, 100, 2, 170);
+  fill(243, 100, 2, 170);
+  const corners = [[40, 40], [360, 40], [360, 360], [40, 360]];
+  const walls = corners.map((a, i) => ({ a, b: corners[(i + 1) % 4], ops: [] }));
+  const items = R.furniture({ width, height, ink, walls, ppm: 100, th: 16, roomHints: new Uint8Array(ink.length).fill(5) });
+  assert.ok(items.some(p => p.kind === 'bed' && p.face === 'e' && p.w > 185), JSON.stringify(items));
+});
+
+test('a bright sash interrupts the hollow exterior wall on a reverse print', () => {
+  const paper = [15, 45, 80], pen = [220, 230, 240];
+  const img = new Sheet(400, 300, paper), room = new Uint8Array(400 * 300);
+  for (const line of [[40,40,360,40], [40,240,360,240], [40,40,40,240], [360,40,360,240]]) {
+    img.line(...line, 12, pen);
+    img.line(...line, 6, paper);
+  }
+  img.line(120, 40, 198, 40, 8, pen);
+  for (let y = 34; y <= 246; y++) for (let x = 34; x <= 366; x++) {
+    room[y * 400 + x] = x <= 46 || x >= 354 || y <= 46 || y >= 234 ? 2 : 4;
+  }
+  const got = R.read(img, { seg: { room, icon: new Uint8Array(room.length) } });
+  const windows = got.walls.flatMap(w => w.ops.filter(o => o.k === 'w'));
+  assert.equal(windows.length, 1);
+  assert.ok(windows[0].doubt && Math.abs(windows[0].e - windows[0].s - 78) < 5);
+});

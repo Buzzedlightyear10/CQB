@@ -555,7 +555,10 @@
       const solidBy = (d, step) => { for (let k = 1; k <= 5; k++) if (kind[d + step * k] === 2) return true; return false; };
       for (let d = 1; d < n; d++) {
         if (kind[d] !== 1) continue; let e = d; while (kind[e + 1] === 1) e++;
-        if (e - d >= th * 1.8 && e - d <= size * 0.12 && solidBy(d, -1) && solidBy(e, 1) && !wall.ops.some(o => o.k === 'd' && Math.min(e, o.e) - Math.max(d, o.s) > (e - d) * 0.7)) {
+        // A short, unsupported model door can cover just part of a drawn threshold.
+        const door = o => o.k === 'd' && !(o.confidence <= 0.4 && o.e - o.s < (e - d) * 0.9) &&
+          Math.min(e, o.e) - Math.max(d, o.s) > (e - d) * 0.7;
+        if (e - d >= th * 1.8 && e - d <= size * 0.12 && solidBy(d, -1) && solidBy(e, 1) && !wall.ops.some(door)) {
           wall.ops = wall.ops.filter(o => o.e <= d || o.s >= e); wall.ops.push(review({ s: d, e: e + 1, k: 'g' }, 0.8)); wall.ops.sort((a, b) => a.s - b.s);
         }
         d = e;
@@ -689,6 +692,41 @@
       });
       for (const w of S) w.ops = [];
       attachSymbols(S, symbols(wm.icon,W,H,th), ink, wallPix, W, H, th, clearance);
+      // On reverse prints the two outlines of an exterior wall have a
+      // darker channel between them. A bright sash fills that channel
+      // for a short run, with the same hollow wall on either side.
+      if (ink.dark && th >= 8) for (const s of S) {
+        const L = Math.floor(segLen(s)), [u, v] = dirOf(s);
+        if (L < 10 * th) continue;
+        const profile = [];
+        for (let i = 0; i < L; i++) {
+          const light = d => {
+            const x = Math.round(s.a[0] + u*i - v*d), y = Math.round(s.a[1] + v*i + u*d);
+            if (x < 0 || y < 0 || x >= W || y >= H) return 0;
+            const j = (y*W+x)*4;
+            return img.data[j]*0.3 + img.data[j+1]*0.59 + img.data[j+2]*0.11;
+          };
+          let trough = 0;
+          for (let d = -2; d <= 2; d++) trough = Math.max(trough,
+            Math.min(light(d-th*0.4), light(d+th*0.4)) - light(d));
+          profile.push(trough);
+        }
+        for (let i = 0; i < L; i++) {
+          if (profile[i] > 15) continue;
+          let end = i;
+          while (end+1 < L && profile[end+1] <= 15) end++;
+          const jamb = j => j >= 0 && j+th <= L && profile.slice(j,j+th).filter(v => v > 20).length > th*0.6;
+          if (end-i > th*3 && end-i < th*14 && jamb(i-th) && jamb(end+1) &&
+              [1,-1].some(n => room(s,(i+end)/2,n) === size) &&
+              !s.ops.some(o => o.s < end+th && o.e > i-th &&
+                !(o.k === 'w' && o.doubt && o.e-o.s < (end-i)/2 && o.e > i && o.s < end))) {
+            s.ops = s.ops.filter(o => o.e <= i || o.s >= end);
+            s.ops.push(review({ s:i, e:end+1, k:'w' }, 0.65));
+            s.ops.sort((a,b) => a.s-b.s);
+          }
+          i = end;
+        }
+      }
       return {walls:S.map(({a,b,ops}) => ({a,b,ops})),th,style:'solid',axis:ax,ink,wallPix};
     }
     // walls on one line with a gap between them, or a wall that stops short of the next: doors, windows, open ways
@@ -1157,16 +1195,39 @@
       const slack = Math.max(3, ppm * 0.15); // the treads of a flight end together: outlines on a bed or a shelf don't
       for (const s of T) { if (used.has(s)) continue; const run = [s]; let step = 0; let missed = 0; for (const t of T) { const q = run[run.length - 1], far = t.b - q.b, skip = step && !missed && Math.abs(far - 2 * step) <= step * 0.3, g = skip ? far / 2 : far; /* one tread hidden under a printed measurement */ if (g < ppm * 0.15 || g > ppm * 0.42 || ((Math.abs(t.a - s.a) > slack || Math.abs(t.z - s.z) > slack) && (Math.abs(t.A - s.A) > slack || Math.abs(t.Z - s.Z) > slack))) continue; if (step && Math.abs(g - step) > step * 0.3) continue; step = step ? (step * (run.length - 1) + g) / run.length : g; if (skip) missed = 1; run.push(t); }
         // Short flights with a landing can have only five visible nosings.
-        if (run.length < 5 || (run.length === 5 && (step < ppm * 0.23 || step > ppm * 0.36)) || (missed && run.length < 7)) continue; const p = Math.min(...run.map(t => t.a)), q = Math.max(...run.map(t => t.z)), r = run[0].b, e = run[run.length - 1].b;
-        // Wider than one flight: two side by side, with one line between them down the middle. Tiles have several.
-        if (run.some(t => t.z - t.a >= hi)) {
-          let bands = 0, was = false;
-          for (let a = Math.round(p + (q - p) / 3); a <= p + (q - p) * 2 / 3; a++) { let n = 0; for (let b = Math.round(r); b <= e; b++) if (at(a, b)) n++; const on = n > (e - r) * 0.85; if (on && !was) bands++; was = on; }
-          if (run.length < 6 || bands !== 1) continue;
+        if (run.length < 5 || (run.length === 5 && (step < ppm * 0.23 || step > ppm * 0.36))) continue; const p = Math.min(...run.map(t => t.a)), q = Math.max(...run.map(t => t.z)), r = run[0].b, e = run[run.length - 1].b;
+        // A hatch or a filled rectangle can give a regular run when
+        // sampling every few lines. Check for clear space between treads.
+        let clear = 0;
+        for (let i = 1; i < run.length; i++) {
+          const b = Math.round((run[i - 1].b + run[i].b) / 2);
+          let white = 0;
+          for (let a = p; a <= q; a++) if (!at(a, b)) white++;
+          if (white > (q - p) * 0.5) clear++;
         }
-        run.forEach(t => used.add(t)); out.push(o ? { x: r, y: p, w: e - r, h: q - p, long: 1 } : { x: p, y: r, w: q - p, h: e - r, long: 0 }); } }
+        if (clear < (run.length - 1) * 0.6) continue;
+        // Wider than one flight: two side by side, with one line between them down the middle. Tiles have several.
+        let landing;
+        if (run.some(t => t.z - t.a >= hi)) {
+          let bands = 0, was = false, divider;
+          for (let a = Math.round(p + (q - p) / 3); a <= p + (q - p) * 2 / 3; a++) { let n = 0; for (let b = Math.round(r); b <= e; b++) if (at(a, b)) n++; const on = n > (e - r) * 0.85; if (on && !was) { bands++; divider = a; } was = on; }
+          if (run.length < 6 || bands !== 1) continue;
+          // A centre line continuing beyond the treads marks the landing.
+          // An explicit UP or DN label still takes precedence.
+          const continues = (edge, sign) => {
+            let hits = 0;
+            for (let i = 1; i <= step * 2; i++) {
+              const b = Math.round(edge + sign * i);
+              if (b >= 0 && b < (o ? W : H) && at(divider, b)) hits++;
+            }
+            return hits > step * 1.6;
+          };
+          const low = continues(r, -1), high = continues(e, 1);
+          if (low !== high) landing = o ? (low ? 'w' : 'e') : (low ? 'n' : 's');
+        }
+        run.forEach(t => used.add(t)); out.push(o ? { x: r, y: p, w: e - r, h: q - p, long: 1, landing } : { x: p, y: r, w: q - p, h: e - r, long: 0, landing }); } }
     const A = q => q.w * q.h; out.sort((p, q) => A(q) - A(p)); return out.filter((q, i) => !out.slice(0, i).some(p => Math.min(p.x + p.w, q.x + q.w) > Math.max(p.x, q.x) && Math.min(p.y + p.h, q.y + q.h) > Math.max(p.y, q.y))).slice(0, 6).map(q => {
-      let up = q.long ? 'e' : 'n', dn = false, bd = ppm * 1.6; for (const w of words) { const u = /^\W*up\W*$/i.test(w.text), d = /^\W*(dn|down)\W*$/i.test(w.text); if (!u && !d) continue; const cx = (w.x0 + w.x1) / 2, cy = (w.y0 + w.y1) / 2, gap = hyp(Math.max(q.x - cx, cx - q.x - q.w, 0), Math.max(q.y - cy, cy - q.y - q.h, 0)); if (gap > bd) continue; bd = gap; dn = d; const start = q.long ? cx < q.x + q.w / 2 : cy < q.y + q.h / 2; up = q.long ? (start === u ? 'e' : 'w') : (start === u ? 's' : 'n'); }
+      let up = q.landing || (q.long ? 'e' : 'n'), dn = false, bd = ppm * 1.6; for (const w of words) { const u = /^\W*up\W*$/i.test(w.text), d = /^\W*(dn|down)\W*$/i.test(w.text); if (!u && !d) continue; const cx = (w.x0 + w.x1) / 2, cy = (w.y0 + w.y1) / 2, gap = hyp(Math.max(q.x - cx, cx - q.x - q.w, 0), Math.max(q.y - cy, cy - q.y - q.h, 0)); if (gap > bd) continue; bd = gap; dn = d; const start = q.long ? cx < q.x + q.w / 2 : cy < q.y + q.h / 2; up = q.long ? (start === u ? 'e' : 'w') : (start === u ? 's' : 'n'); }
       return { x: Math.round(q.x), y: Math.round(q.y), w: Math.round(q.w), h: Math.round(q.h), up, dn }; });
   }
 
@@ -1229,7 +1290,7 @@
   }
 
   // with the fixtures put in, whatever else was read in their place goes; a worktop under a basin stays
-  function fitted(o) { const X = fixtures(o); addFittings(X, o); const cut = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)), F = furniture(o); return [...F.filter(q => !X.some(x => x.kind === 'basin' ? cut(q, x) > q.w * q.h * 0.6 : cut(q, x) > Math.min(q.w * q.h, x.w * x.h) * 0.3)).map(q => X.some(x => x.kind === 'basin' && cut(q, x) > x.w * x.h * 0.4) ? review({ ...q, kind: 'box' }, 0.4) : q), ...X]; }
+  function fitted(o) { const X = fixtures(o); addFittings(X, o); const cut = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)), F = furniture(o); return [...F.filter(q => !X.some(x => x.kind === 'basin' ? cut(q, x) > q.w * q.h * 0.6 : cut(q, x) > Math.min(q.w * q.h, x.w * x.h) * 0.3)).map(q => X.some(x => x.kind === 'basin' && cut(q, x) > x.w * x.h * 0.4) ? review({ ...q, kind: q.kind === 'worktop' ? 'worktop' : 'box' }, 0.4) : q), ...X]; }
   function furniture({ walls, ink, seg, roomHints = seg?.room, th = 0, ppm, width: W, height: H, words = [], stairs: ST = [] }) {
     if (!walls.length || !(ppm > 0) || !ink) return []; const letters = unlettered(ink, W, H), pale = (ink.rendered || ink.pale || ink).slice(); { const gone = new Uint8Array(pale.length); let any = 0; for (let i = 0; i < gone.length; i++) if (ink[i] && !letters[i]) { gone[i] = 1; any = 1; } if (any) { const d = dist(gone, W, H, 1); for (let i = 0; i < gone.length; i++) if (d[i] < 2.5 && !letters[i]) pale[i] = 0; } } for (const s of ST) for (let y = Math.max(0, s.y - 3); y <= Math.min(H - 1, s.y + s.h + 3); y++) for (let x = Math.max(0, s.x - 3); x <= Math.min(W - 1, s.x + s.w + 3); x++) pale[y * W + x] = 0;
     const m = new Uint8Array(W * H), half = Math.max(th / 2 + 2, ppm * 0.05, 4), xs = walls.flatMap(w => [w.a[0], w.b[0]]), ys = walls.flatMap(w => [w.a[1], w.b[1]]), X0 = Math.min(...xs), X1 = Math.max(...xs), Y0 = Math.min(...ys), Y1 = Math.max(...ys);
@@ -1250,8 +1311,29 @@
       for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length && L[j][0] - L[i][0] < ppm * 3.5; j++) { const p = L[i], q = L[j]; if (Math.abs(p[1] - q[1]) < slip && Math.abs(p[2] - q[2]) < slip) put(p[0], q[0], (p[1] + q[1]) / 2, (p[2] + q[2]) / 2); }
       for (const w of walls) { const lv = Math.abs(w.b[1] - w.a[1]) < Math.abs(w.b[0] - w.a[0]); if (lv === !!o) continue; const v = (w.a[o ? 0 : 1] + w.b[o ? 0 : 1]) / 2, lo = Math.min(w.a[o ? 1 : 0], w.b[o ? 1 : 0]) - half, hi = Math.max(w.a[o ? 1 : 0], w.b[o ? 1 : 0]) + half; for (const p of L) { const g = p[0] - v; if (Math.abs(g) < half + ppm * 0.3 || Math.abs(g) > ppm * 2.4 || p[1] < lo || p[2] > hi) continue; g > 0 ? put(v + half, p[0], p[1], p[2]) : put(p[0], v - half, p[1], p[2]); } } }
     // blobs too: the outline of a hand-drawn piece is rarely straight enough for the above
-    { const { lab, list } = parts(m, W, H), e = Math.max(3, Math.round(ppm * 0.07)); for (const p of list) { if (!p || Math.max(p.w, p.h) < ppm * 0.55 || Math.max(p.w, p.h) > ppm * 3.4) continue; const ww = near(p.x0, p.y0, p.x1, p.y1), f = { n: 0, s: 0, w: 0, e: 0 }; for (let x = p.x0; x <= p.x1; x++) for (const [k, y0, d] of [['n', p.y0, 1], ['s', p.y1, -1]]) for (let q = 0; q <= e; q++) { const Y = y0 + d * q; if (Y >= 0 && Y < H && lab[Y * W + x] === p.id) { f[k] += 1 / p.w; break; } } for (let y = p.y0; y <= p.y1; y++) for (const [k, x0, d] of [['w', p.x0, 1], ['e', p.x1, -1]]) for (let q = 0; q <= e; q++) { const X = x0 + d * q; if (X >= 0 && X < W && lab[y * W + X] === p.id) { f[k] += 1 / p.h; break; } }
+    const { lab, list: outlines } = parts(m, W, H);
+    { const list = outlines, e = Math.max(3, Math.round(ppm * 0.07)); for (const p of list) { if (!p || Math.max(p.w, p.h) < ppm * 0.55 || Math.max(p.w, p.h) > ppm * 3.4) continue; const ww = near(p.x0, p.y0, p.x1, p.y1), f = { n: 0, s: 0, w: 0, e: 0 }; for (let x = p.x0; x <= p.x1; x++) for (const [k, y0, d] of [['n', p.y0, 1], ['s', p.y1, -1]]) for (let q = 0; q <= e; q++) { const Y = y0 + d * q; if (Y >= 0 && Y < H && lab[Y * W + x] === p.id) { f[k] += 1 / p.w; break; } } for (let y = p.y0; y <= p.y1; y++) for (const [k, x0, d] of [['w', p.x0, 1], ['e', p.x1, -1]]) for (let q = 0; q <= e; q++) { const X = x0 + d * q; if (X >= 0 && X < W && lab[y * W + X] === p.id) { f[k] += 1 / p.h; break; } }
       if (Object.values(f).filter(v => v > 0.74).length >= 2 && ['n', 's', 'w', 'e'].every(k => f[k] > 0.74 || ww[k])) C.push({ x: p.x0, y: p.y0, w: p.w, h: p.h, ww, fit: (f.n + f.s + f.w + f.e) / 4 }); } }
+    // On lightly outlined beds the duvet and the pillows can be separate
+    // components. Extend the duvet to a head wall only if both pillows
+    // are filled and separated by a light seam.
+    if (roomHints && !ink.rendered) for (const p of outlines) {
+      if (!p || p.n > p.w * p.h * 0.15) continue;
+      for (const side of ['n', 's', 'w', 'e']) {
+        const vertical = side === 'n' || side === 's', sign = side === 'n' || side === 'w' ? 1 : -1;
+        const span = vertical ? p.w : p.h, depth = vertical ? p.h : p.w;
+        if (span < 1.3 * ppm || span > 2.1 * ppm || depth < ppm || depth > 1.6 * ppm) continue;
+        const start = vertical ? p.x0 : p.y0, end = vertical ? p.y0 : p.x0;
+        const seam = end + (sign < 0 ? depth : 0);
+        const point = (a, d) => vertical ? [start + span * a, seam - sign * d] : [seam - sign * d, start + span * a];
+        const dark = (a, d) => { const [x, y] = point(a, d); return m[Math.round(y) * W + Math.round(x)]; };
+        if (![0.18, 0.28, 0.38, 0.48].every(d => dark(0.25, d * ppm) && dark(0.75, d * ppm) && !dark(0.5, d * ppm))) continue;
+        const [x, y] = point(0, sign > 0 ? ppm * 0.7 : -depth);
+        const [u, v] = point(1, sign > 0 ? -depth : ppm * 0.7);
+        if (!near(x, y, u, v)[side]) continue;
+        C.push({ x, y, w: u - x, h: v - y, ww: { [side]: 1 }, fit: 0.95, head: side });
+      }
+    }
     const A = q => q.w * q.h, over = (q, o) => Math.max(0, Math.min(q.x + q.w, o.x + o.w) - Math.max(q.x, o.x)) * Math.max(0, Math.min(q.y + q.h, o.y + o.h) - Math.max(q.y, o.y)), g = ppm * 0.18; let P = C.filter(q => Math.min(q.w, q.h) >= ppm * 0.35 && Math.min(q.w, q.h) <= ppm * 2.3 && !keep.some(d => hyp(Math.max(q.x - d.c[0], d.c[0] - q.x - q.w, 0), Math.max(q.y - d.c[1], d.c[1] - q.y - q.h, 0)) < d.g * 0.42 + ppm * 0.12)).sort((a, b) => A(b) - A(a));
     P = P.filter(q => !(A(q) > ppm * ppm * 1.8 && P.some(o => o.x > q.x + g && o.y > q.y + g && o.x + o.w < q.x + q.w - g && o.y + o.h < q.y + q.h - g && A(o) > ppm * ppm * 0.35))); // a rug, with a table on it
     const pick = []; for (const q of P) if (!pick.some(o => over(q, o) > A(q) * 0.25)) pick.push(q);
@@ -1279,7 +1361,11 @@
       }
       return runs >= 5;
     };
-    const pieces = pick.filter(q => !treads(q)).slice(0, 60).map(p => {
+    // Cabinet divisions resemble treads. Keep a shallow run of units
+    // in a segmented kitchen, facing away from its long backing wall.
+    const counter = q => !ink.rendered && roomHints && Math.min(q.w, q.h) >= ppm * 0.6 && Math.min(q.w, q.h) <= ppm * 0.95 &&
+      Math.max(q.w, q.h) >= ppm * 1.5 && roomHints[Math.floor(q.y + q.h / 2) * W + Math.floor(q.x + q.w / 2)] === 3;
+    const pieces = pick.filter(q => counter(q) || !treads(q)).slice(0, 60).map(p => {
       const w = p.w / ppm, h = p.h / ppm, lo = Math.min(w, h), hi = Math.max(w, h), ww = p.ww;
       const long = w >= h ? ['n', 's'] : ['w', 'e'], short = w >= h ? ['w', 'e'] : ['n', 's'], back = long.find(k => ww[k]), OP = { n: 's', s: 'n', e: 'w', w: 'e' }; let kind = 'table', face = w >= h ? 's' : 'e';
       // Two dark pillows separated by light bedding identify the head
@@ -1292,13 +1378,14 @@
         };
         return [0.09, 0.13, 0.17, 0.21].filter(d => darkAt(0.25, d) && darkAt(0.75, d) && !darkAt(0.5, d)).length >= 3;
       };
-      const head = ink.rendered && lo >= 1.2 && hi <= 2.45 && Object.keys(ww).find(pillows);
+      const head = p.head || ink.rendered && lo >= 1.2 && hi <= 2.45 && Object.keys(ww).find(pillows);
       const rm = room([p.x + p.w / 2, p.y + p.h / 2]); if (head && (!rm || rm === 'bed')) { kind = 'bed'; face = OP[head]; }
       else if (lo >= (rm === 'bed' ? 0.8 : 1.05) && rm !== 'bath' && rm !== 'kitchen' && rm !== 'office' && lo <= 2.3 && hi >= 1.85 && hi <= 2.45 && (lo >= 1.15 || short.some(k => ww[k]))) { kind = 'bed'; const b = short.find(k => ww[k]) || back; face = b && short.includes(b) ? OP[b] : short[1]; if (lo > 1.7 && back && !short.some(k => ww[k])) face = OP[back]; }
       else if (back && lo <= 0.72 && hi >= 0.7) { kind = 'cupboard'; face = OP[back]; } else if (back && lo > 0.72 && lo <= 1.1 && hi >= 1.3) { kind = 'sofa'; face = OP[back]; } else if (lo < 0.62 && hi < 0.75) kind = 'box';
       if (kind === 'cupboard') kind = rm === 'kitchen' || rm === 'living' ? 'worktop' : rm === 'office' ? 'table' : rm === 'bath' ? 'box' : kind; if (rm === 'bath' || (rm === 'kitchen' && kind === 'sofa')) kind = rm === 'bath' ? 'box' : 'worktop'; if (rm === 'office' && kind === 'sofa') kind = 'table';
       if (roomHints && !rm && (kind === 'cupboard' || kind === 'table') &&
           roomHints[Math.floor(p.y+p.h/2)*W + Math.floor(p.x+p.w/2)] === 3) kind = 'worktop';
+      if (counter(p) && (!rm || rm === 'kitchen')) { kind = 'worktop'; face = back ? OP[back] : w >= h ? 's' : 'e'; }
       const score = head ? 0.95 : p.fit * (kind === 'box' || kind === 'cupboard' || (kind === 'table' && hi > 2.5 * lo) ? 0.65 : 1);
       return review({ x: Math.round(p.x), y: Math.round(p.y), w: Math.round(p.w), h: Math.round(p.h), kind, face }, score);
     });
