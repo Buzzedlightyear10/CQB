@@ -73,6 +73,18 @@ const JOBS = {
   },
   async play(b, base) {
     const k = await start(b, base, { ...devices['Pixel 7'] }), { p } = k; await k.list(); await k.up([await k.file('metric', 'ground'), await k.file('metric', 'first')]); assert.equal(await p.$$eval('.mb-tabs [data-f]', e => e.length), 2); say('two drawings make two floors');
+    // a copy of the drawing and the corrected map, to send in when something was read wrong
+    await p.evaluate(() => Object.defineProperty(navigator, 'canShare', { value: undefined, configurable: true }));
+    await p.fill('.mb-note textarea', 'the back door is missing');
+    const [down] = await Promise.all([p.waitForEvent('download'), p.tap('[data-copy]')]);
+    assert.ok(down.suggestedFilename().endsWith('.cqbmap.json'), down.suggestedFilename());
+    const copy = JSON.parse(fs.readFileSync(await down.path()));
+    assert.deepEqual([copy.app, copy.v, copy.note, copy.floors.length], ['cqb-map', 1, 'the back door is missing', 2]);
+    assert.ok(copy.floors[0].img.startsWith('data:image/jpeg;base64,') && copy.floors[0].w > 0 && copy.floors[0].ppm > 0 && copy.floors[0].walls.length > 3);
+    assert.ok(!('around' in copy), 'photos of the surroundings stay on the device');
+    await p.evaluate(() => { Object.defineProperty(navigator, 'canShare', { value: () => true, configurable: true }); Object.defineProperty(navigator, 'share', { value: async d => { window.shared = d.files[0].name; }, configurable: true }); });
+    await p.tap('[data-copy]'); await p.waitForFunction(() => window.shared);
+    say('a copy with the corrections can be saved or shared');
     // one certain staircase in the middle of the ground floor
     await p.waitForTimeout(500); await p.evaluate(() => new Promise((ok, no) => { const q = indexedDB.open('cqb-maps', 1); q.onerror = () => no(q.error); q.onsuccess = () => { const s = q.result.transaction('maps', 'readwrite').objectStore('maps'), g = s.getAll(); g.onsuccess = () => { const m = g.result[0], f = m.floors[0], X = f.walls.flatMap(w => [w.a[0], w.b[0]]), Y = f.walls.flatMap(w => [w.a[1], w.b[1]]); f.stairs = [{ x: Math.min(...X) + f.ppm * 1.2, y: Math.min(...Y) + f.ppm * 1.4, w: f.ppm * 1.1, h: f.ppm * 2.4, up: 'n' }]; f.items = [{ kind: 'box', x: f.w / 3, y: f.h / 3, w: f.ppm, h: f.ppm, doubt: true }];
       const ops = f.walls.flatMap(w => w.ops);

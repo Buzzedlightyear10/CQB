@@ -80,3 +80,4 @@ body.playing{overflow:hidden}
 .mp-say{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .mb-svg .mb-doubt{fill:none;stroke:#b46509;stroke-width:2;stroke-dasharray:6 4;vector-effect:non-scaling-stroke;pointer-events:none;filter:drop-shadow(0 0 1px white)}
 .mb-sel [data-a="confirm"]{min-height:44px}
+.mb-note{display:block;margin:12px 0}.mb-note textarea{display:block;width:100%;box-sizing:border-box;margin-top:6px;font:inherit;color:inherit;background:rgba(127,127,127,.16);border:0;padding:10px}
