@@ -568,6 +568,8 @@
 
   function read(img, opts = {}) {
     const got = readPlan(img, opts);
+    // Ink-traced plans deliberately omit seg for fixtures. Still carry stair evidence.
+    if (!got.seg && opts.seg?.stairs) got.stairMask = opts.seg.stairs;
     if (got.style === 'solid' && got.walls.length) doorways(got, inkOf(img), img.width, img.height);
     return got;
   }
@@ -1182,8 +1184,34 @@
 
   // ---------- furniture ----------
   // Pieces drawn as clear boxes, inside the building and clear of the doors. What each one is comes from its size and the wall behind it.
+  function maskedFlights(lines, mask, W, H, ppm, bounds) {
+    const area = q => q.w * q.h;
+    // Even a fragment can confirm a drawn run. Count actual foreground
+    // pixels so a hollow or L-shaped component cannot confirm its whole box.
+    const kept = lines.filter(q => {
+      let hits = 0;
+      for (let y = Math.max(0, Math.ceil(q.y)); y < Math.min(H, q.y + q.h); y++)
+        for (let x = Math.max(0, Math.ceil(q.x)); x < Math.min(W, q.x + q.w); x++)
+          hits += mask[y * W + x];
+      return hits >= area(q) * 0.08;
+    });
+    // Without treads require a substantial, fairly solid flight inside the drawing.
+    for (const p of parts(mask, W, H).list) {
+      // Short runs at landings can shrink below a metre after segmentation.
+      if (!p || Math.min(p.w, p.h) < ppm * 0.45 || Math.max(p.w, p.h) < ppm * 0.75 ||
+          Math.min(p.w, p.h) > ppm * 4 || Math.max(p.w, p.h) > ppm * 8 ||
+          p.n < area(p) * 0.35) continue;
+      const x = p.x0, y = p.y0, cx = x + p.w / 2, cy = y + p.h / 2;
+      if (cx < bounds[0][0] || cx > bounds[0][1] || cy < bounds[1][0] || cy > bounds[1][1]) continue;
+      if (kept.some(q => Math.min(x + p.w, q.x + q.w) > Math.max(x, q.x) &&
+                         Math.min(y + p.h, q.y + q.h) > Math.max(y, q.y))) continue;
+      kept.push({ x, y, w: p.w, h: p.h, long: p.w > p.h });
+    }
+    return kept;
+  }
+
   // A flight of stairs: a ladder of level or upright lines, evenly spaced about a step apart. up: which way it climbs, from the UP or DN beside it
-  function stairs({ walls, ink, ppm, width: W, height: H, words = [] }) {
+  function stairs({ walls, ink, seg, stairMask = seg?.stairs, ppm, width: W, height: H, words = [] }) {
     if (!walls.length || !(ppm > 0) || !ink) return []; const X = walls.flatMap(w => [w.a[0], w.b[0]]), Y = walls.flatMap(w => [w.a[1], w.b[1]]), B = [[Math.min(...X), Math.max(...X)], [Math.min(...Y), Math.max(...Y)]], out = [], pale = ink.pale || ink;
     for (let o = 0; o < 2; o++) { // o = 0: level treads, stacked down the page
       const [a0, a1] = B[o], [b0, b1] = B[1 - o], at = (a, b) => pale[o ? a * W + b : b * W + a], lo = ppm * 0.6, hi = ppm * 1.9, L = [];
@@ -1226,7 +1254,8 @@
           if (low !== high) landing = o ? (low ? 'w' : 'e') : (low ? 'n' : 's');
         }
         run.forEach(t => used.add(t)); out.push(o ? { x: r, y: p, w: e - r, h: q - p, long: 1, landing } : { x: p, y: r, w: q - p, h: e - r, long: 0, landing }); } }
-    const A = q => q.w * q.h; out.sort((p, q) => A(q) - A(p)); return out.filter((q, i) => !out.slice(0, i).some(p => Math.min(p.x + p.w, q.x + q.w) > Math.max(p.x, q.x) && Math.min(p.y + p.h, q.y + q.h) > Math.max(p.y, q.y))).slice(0, 6).map(q => {
+    const candidates = stairMask?.length === W * H ? maskedFlights(out, stairMask, W, H, ppm, B) : out;
+    const A = q => q.w * q.h; candidates.sort((p, q) => A(q) - A(p)); return candidates.filter((q, i) => !candidates.slice(0, i).some(p => Math.min(p.x + p.w, q.x + q.w) > Math.max(p.x, q.x) && Math.min(p.y + p.h, q.y + q.h) > Math.max(p.y, q.y))).slice(0, 6).map(q => {
       let up = q.landing || (q.long ? 'e' : 'n'), dn = false, bd = ppm * 1.6; for (const w of words) { const u = /^\W*up\W*$/i.test(w.text), d = /^\W*(dn|down)\W*$/i.test(w.text); if (!u && !d) continue; const cx = (w.x0 + w.x1) / 2, cy = (w.y0 + w.y1) / 2, gap = hyp(Math.max(q.x - cx, cx - q.x - q.w, 0), Math.max(q.y - cy, cy - q.y - q.h, 0)); if (gap > bd) continue; bd = gap; dn = d; const start = q.long ? cx < q.x + q.w / 2 : cy < q.y + q.h / 2; up = q.long ? (start === u ? 'e' : 'w') : (start === u ? 's' : 'n'); }
       return { x: Math.round(q.x), y: Math.round(q.y), w: Math.round(q.w), h: Math.round(q.h), up, dn }; });
   }
