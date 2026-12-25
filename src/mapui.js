@@ -28,16 +28,25 @@
     const pick = await choose({ pages: D.length, name: 'Drawing', page: async i => ({ canvas: cut[i - 1] }), pre, whole: true, title: 'Which drawings are floor plans?', sub: 'This sheet has several drawings on it. Pick one for each floor, lowest floor first. Leave out front, side and section views.' }, box, stopped); if (pick === 'whole') return [src];
     const sheet = Math.random().toString(36).slice(2, 8); return pick.map(i => ({ sheet, canvas: cut[i - 1], words: flat.changed ? [] : (src.words || []).map(w => ({ ...w, x0: w.x0 - D[i - 1].x0 / k, x1: w.x1 - D[i - 1].x0 / k, y0: w.y0 - D[i - 1].y0 / k, y1: w.y1 - D[i - 1].y0 / k })).filter(w => w.x1 > 0 && w.y1 > 0 && w.x0 < cut[i - 1].width && w.y0 < cut[i - 1].height), pagePxPerM: flat.changed ? 0 : src.pagePxPerM }));
   }
-  async function readFloor(src, tell, stopped) {
+  async function readFloor(src, tell, stopped, useModel) {
     tell('Straightening the picture', 0.05); await paint(); let sharp = src.canvas; const flat = R.flatten(KIT.pixels(sharp)); if (flat.changed) { const c = KIT.canvas(flat.img.width, flat.img.height); c.getContext('2d', { willReadFrequently: true }).putImageData(new ImageData(flat.img.data, flat.img.width, flat.img.height), 0, 0); sharp = c; } if (stopped()) return null;
-    tell('Finding walls, doors and windows', 0.2); await paint(); sharp = enlarge(sharp); const small = shrink(sharp, R.DIM), k = small.width / sharp.width, px = KIT.pixels(small); let got = R.read(px); if (stopped()) return null;
+    tell('Finding walls, doors and windows', 0.2); await paint(); sharp = enlarge(sharp); const small = shrink(sharp, R.DIM), k = small.width / sharp.width, px = KIT.pixels(small);
+    let seg, modelNote = '';
+    if (!useModel) {
+      modelNote = 'Data Saver is on. Used the basic reader.';
+    } else {
+      try { seg = await KIT.segment(small, tell); }
+      catch { modelNote = 'Model unavailable. Used the basic reader.'; }
+    }
+    if (stopped()) return null;
+    let got = R.read(px, { seg }); if (stopped()) return null;
     let words = (src.words || []).map(w => ({ ...w, x0: w.x0 * k, x1: w.x1 * k, y0: w.y0 * k, y1: w.y1 * k })), blind = false;
     if (got.walls.length && !words.some(w => R.parseMeasure(w.text))) { tell('Reading the measurements', 0.4); try { words = await KIT.words(sharp, { ink: got.ink, w: small.width, h: small.height }, { stopped, onStep: v => tell('Reading the measurements', 0.4 + v * 0.55) }); } catch (e) { blind = true; } } if (stopped()) return null;
     if (R.sideView(words)) throw new Error('side view');
-    if (got.style === 'solid' && words.length) { tell('Checking the walls against the lettering', 0.96); await paint(); const g2 = R.read(px, { words }); if (g2.walls.length) got = g2; }
+    if (got.style === 'solid' && words.length) { tell('Checking the walls against the lettering', 0.96); await paint(); const g2 = R.read(px, { words, seg }); if (g2.walls.length) got = g2; }
     const sc = R.findScale({ ...got, width: small.width, height: small.height, words, pagePxPerM: src.pagePxPerM && !flat.changed ? src.pagePxPerM * k : 0 });
     const all = { ...got, ppm: sc.ppm, width: small.width, height: small.height, words }, steps = R.stairs(all), fit = R.furnish({ ...all, stairs: steps });
-    return { ...(src.sheet && !flat.changed ? { sheet: { id: src.sheet, k: small.width / src.canvas.width } } : {}), img: await blobOf(small), w: small.width, h: small.height, ppm: sc.ppm, scaleFrom: sc.from, reads: sc.reads, blind, th: got.th, walls: fit.walls.map(w => ({ a: w.a.map(Math.round), b: w.b.map(Math.round), ops: w.ops })), stairs: steps.map(s => ({ x: s.x, y: s.y, w: s.w, h: s.h, up: s.up, ...(s.dn ? { dn: true } : {}) })), items: fit.items };
+    return { ...(src.sheet && !flat.changed ? { sheet: { id: src.sheet, k: small.width / src.canvas.width } } : {}), img: await blobOf(small), w: small.width, h: small.height, ppm: sc.ppm, scaleFrom: sc.from, reads: sc.reads, blind, modelNote, th: got.th, walls: fit.walls.map(w => ({ a: w.a.map(Math.round), b: w.b.map(Math.round), ops: w.ops })), stairs: steps.map(s => ({ x: s.x, y: s.y, w: s.w, h: s.h, up: s.up, ...(s.dn ? { dn: true } : {}) })), items: fit.items };
   }
   const isPdf = f => /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name || '');
   // opens the chosen files; a PDF with several pages asks which of them are floors
@@ -59,7 +68,9 @@
   // runs the whole upload in "box" and hands back the floors
   async function upload(files, box) {
     const me = ++job, stopped = () => me !== job, tell = (t, v) => { if (stopped()) return; const p = box.querySelector('.mb-prog'); if (!p) box.innerHTML = `<div class="mb-card mb-prog"><p role="status"></p><div class="kprog"><div style="width:0%"></div></div></div>`; box.querySelector('.mb-prog p').textContent = t; box.querySelector('.mb-prog .kprog div').style.width = Math.round(v * 100) + '%'; };
-    tell('Opening the drawing', 0.02); const S = [], F = []; for (const s of await sources(files, box, stopped)) { if (stopped()) return null; box.innerHTML = ''; S.push(...await split(s, box, tell, stopped)); } if (stopped()) return null; for (const [i, s] of S.entries()) { box.innerHTML = ''; const f = await readFloor(s, (t, v) => tell(S.length > 1 ? `Drawing ${i + 1} of ${S.length}: ${t.toLowerCase()}` : t, (i + v) / S.length), stopped); if (!f) return null; F.push(f); } return stopped() ? null : F;
+    tell('Opening the drawing', 0.02); const S = [], F = []; for (const s of await sources(files, box, stopped)) { if (stopped()) return null; box.innerHTML = ''; S.push(...await split(s, box, tell, stopped)); } if (stopped()) return null;
+    const useModel = !S.length || !navigator.connection?.saveData || confirm('Use the floor plan model? The first download is about 50 MB.');
+    for (const [i, s] of S.entries()) { box.innerHTML = ''; const f = await readFloor(s, (t, v) => tell(S.length > 1 ? `Drawing ${i + 1} of ${S.length}: ${t.toLowerCase()}` : t, (i + v) / S.length), stopped, useModel); if (!f) return null; F.push(f); } return stopped() ? null : F;
   }
 
   // ---------- list of maps ----------
@@ -170,7 +181,7 @@
       button.textContent = `Check doubtful (${count})`;
       button.disabled = !count;
       const f = F(), e = ext(f), from = { read: `Read from ${f.reads > 1 ? f.reads + ' measurements' : 'the measurement'} on the drawing.`, doors: f.blind ? 'Estimated from the doors: the text reader has not been saved on this device yet. Connect to the internet once so it can read measurements.' : 'No measurements could be read, so this is an estimate from the doors.', user: 'Set by you.', floor: 'Matched to the other floor.', guess: 'A guess: there is nothing on the drawing to measure by.' }[f.scaleFrom];
-      $('.mb-scale').innerHTML = e ? `<b>${e[0].toFixed(1)} × ${e[1].toFixed(1)} m</b> ${esc(from)}` : 'No walls yet.'; $('.mb-tools').querySelectorAll('[data-t]').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === tool)); $('[data-undo]').disabled = !undo.length; $('.mb-play').disabled = !m.floors.some(q => q.walls.length); svg.dataset.tool = tool;
+      $('.mb-scale').innerHTML = e ? `<b>${e[0].toFixed(1)} × ${e[1].toFixed(1)} m</b> ${esc(from)}` : 'No walls yet.'; if (f.modelNote) $('.mb-scale').append(' ' + f.modelNote); $('.mb-tools').querySelectorAll('[data-t]').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === tool)); $('[data-undo]').disabled = !undo.length; $('.mb-play').disabled = !m.floors.some(q => q.walls.length); svg.dataset.tool = tool;
       const tabs = m.floors.map((_, i) => `<button class="vtb" type="button" data-f="${i}" aria-pressed="${i === fi}">${floorName(i)}</button>`).join('') + `<label class="vtb mb-file"><input type="file" id="mba" accept="image/*,application/pdf,.pdf">+ Add a floor</label>${m.floors.length > 1 ? `<button class="vtb" type="button" data-rmf>Remove this floor</button>` : ''}`, tb = $('.mb-tabs'); if (tb.dataset.v !== tabs) { tb.dataset.v = tabs; tb.innerHTML = tabs; tb.querySelectorAll('[data-f]').forEach(b => { b.onclick = () => { fi = +b.dataset.f; sel = null; fit(); }; }); const rm = tb.querySelector('[data-rmf]'); if (rm) rm.onclick = () => { if (!rm.dataset.arm) { rm.dataset.arm = 1; rm.textContent = 'Tap again to remove'; return; } m.floors.splice(fi, 1); fi = Math.min(fi, m.floors.length - 1); undo = []; sel = null; tb.dataset.v = ''; fit(); save(); }; tb.querySelector('#mba').onchange = ev => { const L = [...ev.target.files]; ev.target.value = ''; if (L.length) more(L); }; }
       const q = sel, B = (a, t) => `<button class="btn small" type="button" data-a="${a}">${t}</button>`; let o = ''; if (q) { if (q.k === 'op') { const p = f.walls[q.i].ops[q.j]; o = `<b>${KN[p.k]}</b>` + ['d', 'w', 'g'].filter(k => k !== p.k).map(k => B('k' + k, `Make it ${k === 'g' ? 'an opening' : 'a ' + KN[k].toLowerCase()}`)).join('') + (p.k === 'd' ? B('hinge', 'Swap hinge') + B('side', 'Swing other way') : ''); } if (q.k === 'wall') o = '<b>Wall</b>'; if (q.k === 'stair') { o = `<b>${f.stairs[q.i].dn ? 'Stairs down' : 'Stairs'}</b>` + B('turn', 'Turn: which way is up'); if (fi === m.floors.length - 1) o += '<span>Add the floor above to use these stairs.</span>'; } if (q.k === 'item') { const p = f.items[q.i]; o = `<b>${FN[p.kind] || 'Furniture'}</b>` + Object.keys(FN).filter(k => k !== p.kind).map(k => B('=' + k, FN[k])).join('') + B('turn', 'Turn'); } if (selected()?.doubt) o = B('confirm', 'Looks right') + o; o += B('del', 'Delete'); if (q.k === 'item' && f.items.length > 1) o += B('clear', `Delete all furniture (${f.items.length})`); } const s = $('.mb-sel'); if (s.dataset.v !== o) { s.dataset.v = o; s.innerHTML = o; s.querySelectorAll('[data-a]').forEach(b => { b.onclick = () => act(b.dataset.a); }); }
     }

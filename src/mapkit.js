@@ -5,12 +5,81 @@
   const loaded = {}; // file -> promise
   function script(f) { return loaded[f] || (loaded[f] = new Promise((ok, no) => { const s = document.createElement('script'); s.src = BASE + f; s.onload = ok; s.onerror = () => { delete loaded[f]; s.remove(); no(new Error('offline')); }; document.head.appendChild(s); })); }
   // makes sure a reader file is really there before anything waits on it: a worker that can't fetch its parts never answers
-  async function have(f) {
-    let c = null; try { if ('caches' in window) c = await caches.open('cqb-mapkit-v1'); if (c && await c.match(BASE + f)) return; } catch (e) { c = null; }
-    const stop = new AbortController(), t = setTimeout(() => stop.abort(), 60000); try { const r = await fetch(BASE + f, { signal: stop.signal }); if (!r.ok) throw 0; const b = await r.blob(); if (c) await c.put(BASE + f, new Response(b, { headers: r.headers })).catch(() => { }); } catch (e) { throw new Error('offline'); } finally { clearTimeout(t); }
+  async function have(f, bytes = false) {
+    let c = null; try { if ('caches' in window) c = await caches.open('cqb-mapkit-v1'); const hit = c && await c.match(BASE + f); if (hit) return bytes ? await hit.blob() : undefined; } catch (e) { c = null; }
+    const stop = new AbortController(), t = setTimeout(() => stop.abort(), 60000); try { const r = await fetch(BASE + f, { signal: stop.signal }); if (!r.ok) throw 0; const b = await r.blob(); if (c) await c.put(BASE + f, new Response(b)).catch(() => { }); if (bytes) return b; } catch (e) { throw new Error('offline'); } finally { clearTimeout(t); }
   }
   const canvas = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; };
   const pixels = c => c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height);
+
+  // A short-lived worker releases the WASM heap before OCR starts. Load from
+  // cached bytes even on the first visit, before a service worker controls us.
+  function infer() {
+    self.onmessage = async ({ data }) => {
+      try {
+        const { js, mjs, wasm, model, rgba, w, h, width, height } = data;
+        importScripts(js);
+        ort.env.wasm.numThreads = 1;
+        ort.env.wasm.wasmPaths = { mjs, wasm };
+        const session = await ort.InferenceSession.create(new Uint8Array(await model.arrayBuffer()), { executionProviders: ['wasm'] });
+        const W = Math.ceil(w / 64) * 64, H = Math.ceil(h / 64) * 64, plane = W * H;
+        const input = new Float32Array(3 * plane).fill(1);
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+          const i = (y * w + x) * 4;
+          for (let c = 0; c < 3; c++) input[c * plane + y * W + x] = 2 * (rgba[i+c] / 255) - 1;
+        }
+        const result = await session.run({ image: new ort.Tensor('float32', input, [1,3,H,W]) });
+        const scores = result.seg.data;
+        function classes(start, end) {
+          const small = new Uint8Array(w * h), full = new Uint8Array(width * height);
+          for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+            const i = y * W + x;
+            let best = start;
+            for (let c = start + 1; c < end; c++) if (scores[c * plane + i] > scores[best * plane + i]) best = c;
+            small[y * w + x] = best - start;
+          }
+          for (let y = 0; y < height; y++) {
+            const row = Math.floor((y + 0.5) * h / height) * w;
+            for (let x = 0; x < width; x++) full[y * width + x] = small[row + Math.floor((x + 0.5) * w / width)];
+          }
+          return full;
+        }
+        const room = classes(0,12), icon = classes(12,23);
+        self.postMessage({ room, icon }, [room.buffer, icon.buffer]);
+      } catch (error) { self.postMessage({ error: String(error) }); }
+    };
+  }
+
+  async function segment(source, tell) {
+    tell('Loading the floor plan model', 0.22);
+    const files = ['ort.wasm.min.js', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm', 'cubicasa_seg.onnx'];
+    const [runtime, module, binary, model] = await Promise.all(files.map(f => have(f, true)));
+    tell('Recognising rooms and openings', 0.3);
+    const { width, height } = source, k = Math.min(1, 1024 / Math.max(width, height));
+    const c = canvas(width * k, height * k);
+    c.getContext('2d').drawImage(source, 0, 0, c.width, c.height);
+    const rgba = pixels(c).data, urls = [];
+    function url(blob, type = 'text/javascript') {
+      const u = URL.createObjectURL(blob.slice(0, blob.size, type));
+      urls.push(u);
+      return u;
+    }
+    let worker, timer;
+    try {
+      worker = new Worker(url(new Blob(['(', infer.toString(), ')()'])));
+      return await new Promise((resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('model timeout')), 90000);
+        worker.onerror = reject;
+        worker.onmessage = ({ data }) => data.error ? reject(new Error(data.error)) : resolve(data);
+        worker.postMessage({ js: url(runtime), mjs: url(module), wasm: url(binary, 'application/wasm'),
+          model, rgba, width, height, w: c.width, h: c.height }, [rgba.buffer]);
+      });
+    } finally {
+      clearTimeout(timer);
+      worker?.terminate();
+      urls.forEach(u => URL.revokeObjectURL(u));
+    }
+  }
 
   const MAXPX = 2800; // the sharpest copy kept while reading; bigger pictures are scaled down as they are opened
   async function picture(file) {
@@ -20,7 +89,7 @@
   }
   // one page of a PDF, with the words the file itself carries
   async function pdf(file) {
-    await Promise.all(FILES.slice(0, 2).map(have)); await script('pdf.min.js'); const L = window.pdfjsLib; L.GlobalWorkerOptions.workerSrc = BASE + 'pdf.worker.min.js';
+    await Promise.all(FILES.slice(0, 2).map(f => have(f))); await script('pdf.min.js'); const L = window.pdfjsLib; L.GlobalWorkerOptions.workerSrc = BASE + 'pdf.worker.min.js';
     const doc = await L.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
     return { pages: doc.numPages, close: () => doc.destroy(), async page(n) {
       const p = await doc.getPage(n), v1 = p.getViewport({ scale: 1 }), k = Math.min(8, MAXPX / Math.max(v1.width, v1.height)), v = p.getViewport({ scale: k }), c = canvas(v.width, v.height), g = c.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); await p.render({ canvasContext: g, viewport: v }).promise;
@@ -36,7 +105,7 @@
   // ---------- lettering in pictures ----------
   let reader = null;
   function getReader() {
-    return reader || (reader = (async () => { await Promise.all(FILES.slice(2).map(have)); await script('tesseract.min.js'); const w = await window.Tesseract.createWorker('eng', 1, { workerPath: BASE + 'worker.min.js', corePath: BASE + 'tesseract-core-simd-lstm.wasm.js', langPath: BASE.replace(/\/$/, ''), cacheMethod: 'none', workerBlobURL: false }); await w.setParameters({ tessedit_pageseg_mode: '7', load_system_dawg: '0', load_freq_dawg: '0' }); return w; })().catch(e => { reader = null; throw e; }));
+    return reader || (reader = (async () => { await Promise.all(FILES.slice(2).map(f => have(f))); await script('tesseract.min.js'); const w = await window.Tesseract.createWorker('eng', 1, { workerPath: BASE + 'worker.min.js', corePath: BASE + 'tesseract-core-simd-lstm.wasm.js', langPath: BASE.replace(/\/$/, ''), cacheMethod: 'none', workerBlobURL: false }); await w.setParameters({ tessedit_pageseg_mode: '7', load_system_dawg: '0', load_freq_dawg: '0' }); return w; })().catch(e => { reader = null; throw e; }));
   }
   async function closeReader() { const r = reader; reader = null; if (r) try { (await r).terminate(); } catch (e) { } }
   // src: the sharp copy. small: its size when the walls were read, with the ink found there. Coordinates come back in the small size.
@@ -58,5 +127,5 @@
 
   // Keep the readers for offline use. They sit in their own store, so updating the course doesn't fetch them again.
   async function keep() { if (!('caches' in window) || !/^https?:/.test(location.protocol)) return; try { const c = await caches.open('cqb-mapkit-v1'); for (const f of FILES) if (!(await c.match(BASE + f))) { const r = await fetch(BASE + f); if (r.ok) await c.put(BASE + f, r); } } catch (e) { } }
-  window.MapKit = { picture, pdf, words, keep, closeReader, canvas, pixels };
+  window.MapKit = { segment, picture, pdf, words, keep, closeReader, canvas, pixels };
 })();
