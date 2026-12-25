@@ -57,6 +57,20 @@
     tell('Recognising rooms and openings', 0.3);
     const { width, height } = source, k = Math.min(1, 1024 / Math.max(width, height));
     const c = canvas(width * k, height * k);
+    // Normalize reverse prints before downsampling so narrow white strokes
+    // survive. Keep the original canvas for ink geometry, OCR and display.
+    const image = pixels(source), d = image.data, hist = new Uint32Array(256);
+    const luminance = i => Math.round(0.299*d[i] + 0.587*d[i+1] + 0.114*d[i+2]);
+    for (let i = 0; i < d.length; i += 4) hist[luminance(i)]++;
+    let paper = 0, remaining = width * height / 2;
+    while (remaining > hist[paper]) remaining -= hist[paper++];
+    if (paper < 128) {
+      for (let i = 0; i < d.length; i += 4) {
+        d[i] = d[i+1] = d[i+2] = Math.floor((255-luminance(i)) * 255 / (255-paper));
+      }
+      source = canvas(width, height);
+      source.getContext('2d').putImageData(image, 0, 0);
+    }
     c.getContext('2d').drawImage(source, 0, 0, c.width, c.height);
     const rgba = pixels(c).data, urls = [];
     function url(blob, type = 'text/javascript') {

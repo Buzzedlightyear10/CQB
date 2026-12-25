@@ -6768,24 +6768,30 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
   // Trace through symbols so the wall stays continuous under each opening.
   // On illustrations and elevations the network can label almost the entire
   // building "Other". Prefer the print reader when it has no room context.
-  function modelMask({ room, icon }, ink, W, H) {
-    const size = Math.max(W, H), mask = new Uint8Array(W * H);
-    if (room?.length !== mask.length || icon?.length !== mask.length) return;
+  function modelContext({ room, icon }, W, H) {
+    if (room?.length !== W*H || icon?.length !== W*H) return;
     let known = 0, other = 0, area = 0;
-    for (let i = 0; i < mask.length; i++) {
+    for (let i = 0; i < room.length; i++) {
       if (room[i] === 11) other++;
       if (room[i] >= 3 && room[i] <= 10) known++;
       if (room[i] === 2) area++;
     }
-    if (other > known * 2 || area < size * 2) return;
+    if (area < Math.max(W,H)*2 || (!known && other)) return;
+    return { room, icon, uncertain: other > known * 2 };
+  }
+
+  function modelMask({ room, icon, uncertain }, ink, W, H) {
+    const size = Math.max(W, H), mask = new Uint8Array(W * H);
     // Use the cleaned drawing to exclude photographs, gutters and scanner edges.
     const near = dist(ink, W, H, 1);
     for (let i = 0; i < mask.length; i++) {
-      if (near[i] <= size * 0.018 && (room[i] === 2 || icon[i] === 1 || icon[i] === 2)) mask[i] = 1;
+      // The centre of a wide open doorway can be far from any stroke.
+      const symbol = icon[i] === 1 || icon[i] === 2;
+      if (symbol || (room[i] === 2 && near[i] <= size * 0.018)) mask[i] = 1;
     }
     // A dark scanner frame can be labelled wall even where the ink reader
     // removed the edge. Reject disconnected pieces confined to the margins
-    // when most of the predicted wall area is in that narrow band.
+    // on uncertain sheets or when most predictions hug the page edge.
     const rim = size * 0.08;
     let border = 0, retained = 0;
     for (let i = 0; i < mask.length; i++) if (mask[i]) {
@@ -6793,7 +6799,7 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
       const x = i % W, y = Math.floor(i / W);
       if (Math.min(x, W-1-x, y, H-1-y) < rim) border++;
     }
-    if (border > retained * 0.5) {
+    if (border > retained * 0.5 || (uncertain && !ink.dark)) {
       const { lab, list } = parts(mask,W,H), inside = new Uint8Array(list.length);
       for (let y = Math.ceil(rim); y < H-rim; y++) for (let x = Math.ceil(rim); x < W-rim; x++) inside[lab[y*W+x]] = 1;
       for (let i = 0; i < mask.length; i++) if (!inside[lab[i]]) mask[i] = 0;
@@ -6806,63 +6812,108 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     }
     if (widths.length < size * 0.2) return;
     widths.sort((a,b) => a-b);
-    return { style: 'solid', mask, th: widths[widths.length >> 1], icon };
+    // Close cracks between separately labelled jambs and symbols before
+    // thinning. Reverse prints often lose a full stroke at the jamb.
+    const th = widths[widths.length >> 1], radius = th * (ink.dark ? 0.65 : 0.35);
+    const outer = dist(mask, W, H, 1);
+    for (let i = 0; i < mask.length; i++) mask[i] = +(outer[i] <= radius);
+    const inner = dist(mask, W, H, 0);
+    for (let i = 0; i < mask.length; i++) mask[i] = +(inner[i] > radius);
+    return { style: 'solid', mask, th, icon, room };
   }
 
-  function modelWalls(lines, icon, ink, wallPix, W, H, th, axis, clearance) {
-    const walls = lines.map(({a,b}) => ({a,b,ops:[]})), probe = makeProbe(ink, wallPix, W, H);
-    const size = Math.max(W,H), slack = Math.max(1, Math.round(size * 0.0015));
+  function symbols(icon, W, H, th) {
+    const out = [];
     for (const type of [2,1]) {
-      for (const p of parts(icon,W,H,type).list) {
-        if (!p || p.n < th * th * 0.25 || Math.max(p.w,p.h) < size * 0.009) continue;
-        const center = [(p.x0+p.x1)/2,(p.y0+p.y1)/2];
-        let best, cost = Infinity;
-        for (const wall of walls) {
-          const gap = Math.abs(off(center,wall)), mid = pos(center,wall), length = segLen(wall);
-          if (gap > th * 1.3 || mid < 0 || mid > length) continue;
-          const [u,v] = dirOf(wall), span = Math.abs(u)*p.w + Math.abs(v)*p.h;
-          const s = Math.max(0,mid-span/2), e = Math.min(length,mid+span/2);
-          const penalty = gap + Math.abs(v)*p.w + Math.abs(u)*p.h + span-(e-s);
-          if (e-s >= Math.max(3,0.55*Math.max(p.w,p.h)) && penalty < cost) {
-            best = {wall,s,e}; cost = penalty;
-          }
+      const partsOfType = parts(icon,W,H,type).list.filter(p => p && p.n >= th*th*0.25);
+      // A swing stroke can split a door label into two short, aligned stubs.
+      if (type === 2) for (const p of partsOfType) {
+        if (!p.n || Math.max(p.w,p.h) > 2*th) continue;
+        const q = partsOfType.find(q => q !== p && q.n && Math.max(q.w,q.h) <= 2*th &&
+          ((Math.abs(q.x0-p.x0)+Math.abs(q.x1-p.x1) < th && Math.abs(q.y0-p.y1) <= 1.3*th) ||
+           (Math.abs(q.y0-p.y0)+Math.abs(q.y1-p.y1) < th && Math.abs(q.x0-p.x1) <= 1.3*th)));
+        if (!q) continue;
+        p.x0 = Math.min(p.x0,q.x0); p.x1 = Math.max(p.x1,q.x1);
+        p.y0 = Math.min(p.y0,q.y0); p.y1 = Math.max(p.y1,q.y1);
+        p.w = p.x1-p.x0+1; p.h = p.y1-p.y0+1;
+        p.n += q.n; q.n = 0;
+      }
+      for (const p of partsOfType) if (p.n && Math.max(p.w,p.h) >= Math.max(W,H)*0.009) out.push({type,p});
+    }
+    return out;
+  }
+
+  function attachSymbols(walls, labels, ink, wallPix, W, H, th, clearance, fuse = false) {
+    const probe = makeProbe(ink, wallPix, W, H);
+    const size = Math.max(W,H), slack = Math.max(1, Math.round(size * 0.0015));
+    for (const {type,p} of labels) {
+      const center = [(p.x0+p.x1)/2,(p.y0+p.y1)/2];
+      let best, cost = Infinity;
+      for (const wall of walls) {
+        const gap = Math.abs(off(center,wall)), mid = pos(center,wall), length = segLen(wall);
+        if (gap > th * 1.3 || mid < 0 || mid > length) continue;
+        const [u,v] = dirOf(wall), span = Math.abs(u)*p.w + Math.abs(v)*p.h;
+        const s = Math.max(0,mid-span/2), e = Math.min(length,mid+span/2);
+        const penalty = gap + Math.abs(v)*p.w + Math.abs(u)*p.h + span-(e-s);
+        if (e-s >= Math.max(3,0.55*Math.max(p.w,p.h)) && penalty < cost) {
+          best = {wall,s,e}; cost = penalty;
         }
-        if (!best) continue;
-        const {wall,s,e} = best;
-        if (wall.ops.some(o => o.s < e && o.e > s)) continue;
-        if (type === 1) wall.ops.push(review({s,e,k:'w'},p.n/(p.w*p.h)));
-        else {
-          const sw = probe.swing(wall,s,e,th,slack,false);
-          const op = {s,e,k:'d',side:sw?.side || 1,hinge:sw?.hinge || 0};
-          if (sw?.pair) op.pair = 1;
-          if (clearance(wall,op)) wall.ops.push(review(op,sw ? 0.7*sw.q + 0.3*sw.leaf : 0.4));
+      }
+      if (!best) continue;
+      const {wall,s,e} = best;
+      const overlap = wall.ops.find(o => o.s < e && o.e > s);
+      if (overlap) {
+        // A pane can resemble a weak swing. Preserve the measured jambs.
+        if (fuse && type === 1 && overlap.k === 'd' && overlap.confidence < 0.6 &&
+            Math.min(e,overlap.e)-Math.max(s,overlap.s) > (overlap.e-overlap.s)*0.5) {
+          wall.ops[wall.ops.indexOf(overlap)] = review({s:overlap.s, e:overlap.e, k:'w'},0.7);
         }
+        continue;
+      }
+      if (fuse && (e-s < th*2.5 || p.n < p.w*p.h*0.55)) continue;
+      if (type === 1) wall.ops.push(review({s,e,k:'w'},p.n/(p.w*p.h)));
+      else {
+        const sw = probe.swing(wall,s,e,th,slack,false);
+        const op = {s,e,k:'d',side:sw?.side || 1,hinge:sw?.hinge || 0};
+        if (fuse) op.inferred = true;
+        if (sw?.pair) op.pair = 1;
+        if (clearance(wall,op)) wall.ops.push(review(op,sw ? 0.7*sw.q + 0.3*sw.leaf : 0.4));
       }
     }
     for (const wall of walls) wall.ops.sort((a,b) => a.s-b.s);
-    return {walls,th,style:'solid',axis,ink,wallPix};
   }
 
   function read(img, { words = [], seg } = {}) {
     const W = img.width, H = img.height, none = { walls: [], th: 0, style: 'none', axis: 0 }; if (W < 40 || H < 40) return none;
     const ink = inkOf(img), size = Math.max(W, H); if (unphoto(ink, W, H) > 0.45) return none; /* a photograph, not a drawing */ unedge(ink, W, H); let cnt = 0; for (const v of ink) cnt += v; if (cnt < size * 0.3 || cnt > W * H * 0.6) return none;
-    if (seg) {
-      const wm = modelMask(seg, ink, W, H);
-      if (wm) {
-        const got = traceWalls(img, words, ink, null, 0, wm, none);
-        if (got?.walls.length >= 3) return { ...got, seg };
-      }
+    const model = seg && modelContext(seg, W, H);
+    const useModel = () => {
+      const wm = modelMask(model, ink, W, H);
+      if (!wm) return;
+      const got = traceWalls(img, words, ink, null, 0, wm, none);
+      if (got?.walls.length >= 3) return { ...got, seg };
+    };
+    if (model && (!model.uncertain || ink.dark)) {
+      const got = useModel();
+      if (got) return got;
     }
     const pen = unlettered(ink, W, H), wi = wallInk(img, ink, W, H), wallShade = wi.shade || 0, drawing = unlettered(wi, W, H);
     const trace = outlinesOnly => {
       const wm = wallMask(drawing, W, H, pen, outlinesOnly);
       if (seg?.icon?.length === W * H) wm.hints = seg.icon;
       if (outlinesOnly && wm.style !== 'double') return none;
+      if (model?.uncertain && !ink.dark) wm.model = seg;
       return traceWalls(img, words, ink, pen, wallShade, wm, none);
     };
     // Hatching can pass the solid ink test but skeletonize into isolated
     // fragments. Retry only a rejected mask, keeping the photo exclusions.
-    return trace(false) || trace(true);
+    const got = trace(false) || trace(true);
+    if (!model?.uncertain || ink.dark) return got;
+    // Furnished illustrations can trace beds and tables as partitions.
+    // Keep ink geometry where it already accounts for most symbols.
+    // Don't let a low-context mask revive an elevation rejected by ink.
+    if (!got.walls.length || got.roomHints) return got;
+    return useModel() || got;
   }
 
   function traceWalls(img, words, ink, pen, wallShade, wm, none) {
@@ -6929,13 +6980,31 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     const free = (s, e, R) => !S.some(t => t !== s && Math.abs(off(s[e], t)) < R && pos(s[e], t) > -R && pos(s[e], t) < segLen(t) + R);
     // spurs and overshoots
     const R0 = line ? size * 0.012 : th * 0.8; S = S.filter(s => segLen(s) >= small || (!line && !free(s, 'a', R0 * 2) && !free(s, 'b', R0 * 2)) || (!line && S.some(t => t !== s && segLen(t) > segLen(s) * 2 && Math.abs(off(s.a, t)) < tol * 1.3 && Math.abs(off(s.b, t)) < tol * 1.3)));
-    S = join(S, line ? size * 0.022 : th * (wm.style === 'double' ? 1.9 : 1.3));
+    // Faded corners of a reverse print often stop several strokes short.
+    S = join(S, line ? size * 0.022 : th * (wm.icon && ink.dark ? 3.2 : wm.style === 'double' ? 1.9 : 1.3));
     if (line) S = S.filter(s => segLen(s) >= size * 0.04 || (!free(s, 'a', R0) && !free(s, 'b', R0)));
 
     // a door needs somewhere to go: with a wall right in front of it on either side it is only a mark on the drawing
     const room = (s, d, n) => { const u = dirOf(s), a = [s.a[0] + u[0] * d, s.a[1] + u[1] * d], w = { a, b: [a[0] - u[1] * n * size, a[1] + u[0] * n * size] }; let m = size; for (const t of S) { if (t === s) continue; const x = cross(w, t); if (!x) continue; const k = pos(x, w), j = pos(x, t); if (k > 1 && k < m && j > -th / 2 && j < segLen(t) + th / 2) m = k; } return m; };
     const clearance = (s,o) => o.k !== 'd' || [1, -1].every(n => { const g = o.e - o.s; return Math.max(...[0.25, 0.5, 0.75].map(k => room(s, o.s + g * k, n))) > g * (o.pair ? 0.3 : 0.55); });
-    if (wm.icon) return modelWalls(S, wm.icon, ink, wallPix, W, H, th, ax, clearance);
+    if (wm.icon) {
+      // A faint line alongside outdoor space is often a porch rail.
+      if (ink.dark) S = S.filter(w => {
+        const [u,v] = dirOf(w), length = segLen(w);
+        let rail = 0;
+        for (let t = 0; t < length; t++) {
+          const at = d => Math.round(w.a[1]+v*t+u*d)*W + Math.round(w.a[0]+u*t-v*d);
+          if (wm.room[at(th)] !== 1 && wm.room[at(-th)] !== 1) continue;
+          let hits = 0;
+          for (let j = -th; j <= th; j++) if (ink[at(j)]) hits++;
+          if (hits < th*0.6) rail++;
+        }
+        return rail < length*0.5;
+      });
+      for (const w of S) w.ops = [];
+      attachSymbols(S, symbols(wm.icon,W,H,th), ink, wallPix, W, H, th, clearance);
+      return {walls:S.map(({a,b,ops}) => ({a,b,ops})),th,style:'solid',axis:ax,ink,wallPix};
+    }
     // walls on one line with a gap between them, or a wall that stops short of the next: doors, windows, open ways
     const probe = makeProbe(ink, wallPix, W, H), slack = line ? Math.max(2, Math.round(size * 0.004)) : Math.max(1, Math.round(size * 0.0015)), pt = line ? Math.max(4, size * 0.006) : th;
     // how much of a stretch really has wall in it, and whether a wall runs with the building or at a slant
@@ -7202,7 +7271,35 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
       }
       review(o, line ? score * 0.75 : score);
     }
-    return { walls: S.map(s => ({ a: s.a, b: s.b, ops: ops.get(s) || [] })), th: line ? 0 : th, style: wm.style, axis: ax, ink, wallPix };
+    const walls = S.map(s => ({ a: s.a, b: s.b, ops: ops.get(s) || [] }));
+    const result = { walls, th: line ? 0 : th, style: wm.style, axis: ax, ink, wallPix };
+    if (!wm.model || line) return result;
+    const labels = symbols(wm.hints,W,H,th);
+    const count = walls.reduce((sum,w) => sum + w.ops.filter(o => o.k !== 'g').length, 0);
+    if (count < labels.length/2) return result;
+    result.roomHints = wm.model.room;
+    if (!labels.length) return result;
+    // A swing with neither a wall nor a door under it is often furniture.
+    // Keep the ink gap open, but don't put a moving leaf across it.
+    for (const w of S) {
+      w.ops = ops.get(w);
+      const [u,v] = dirOf(w);
+      for (const o of w.ops) {
+        if (o.k !== 'd') continue;
+        let support = 0;
+        for (let d = o.s; d < o.e; d++) {
+          const i = Math.round(w.a[1]+v*d)*W + Math.round(w.a[0]+u*d);
+          if (wm.model.room[i] === 2 || wm.hints[i] === 2) support++;
+        }
+        if (support < (o.e-o.s)*0.25) {
+          o.k = 'g';
+          delete o.hinge; delete o.side; delete o.pair;
+          review(o,0.3);
+        }
+      }
+    }
+    attachSymbols(S, labels, ink, wallPix, W, H, th, clearance, true);
+    return result;
   }
 
   // Walls that are not, on a plan whose walls are all one grey (shade). A "wall" that is nearly all window or open way, with slivers of
@@ -7412,7 +7509,9 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
         if (!p || p.n < p.w*p.h*0.38 || Math.min(p.w,p.h) < ppm*0.18 ||
             Math.max(p.w,p.h) > ppm*(id === 9 ? 2.5 : 1.3)) continue;
         const x = p.x0+p.w/2, y = p.y0+p.h/2;
-        if (seg.room[Math.floor(y)*width+Math.floor(x)] !== 6) continue;
+        const room = seg.room[Math.floor(y)*width+Math.floor(x)];
+        if (room !== 6 && room !== 11 && !(room === 3 && id === 6)) continue;
+        if (id === 9 && Math.max(p.w,p.h) < ppm) continue;
         if (stairs.some(s => x >= s.x && x <= s.x+s.w && y >= s.y && y <= s.y+s.h)) continue;
         if (items.some(q => q.x < p.x1 && q.x+q.w > p.x0 && q.y < p.y1 && q.y+q.h > p.y0)) continue;
         let face, best = ppm;
@@ -7421,6 +7520,9 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
           if (d < 0 || d > segLen(w) || w.ops.some(o => o.s < d && d < o.e)) continue;
           const dx = x-w.a[0]-u*d, dy = y-w.a[1]-v*d, gap = hyp(dx,dy);
           if (gap >= best || gap < Math.min(p.w,p.h)*0.35) continue;
+          // A toilet faces along its long axis, even next to a side wall.
+          if (id === 5 && (p.w > 1.3*p.h && Math.abs(dx) < Math.abs(dy) ||
+                           p.h > 1.3*p.w && Math.abs(dx) > Math.abs(dy))) continue;
           best = gap;
           face = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'e' : 'w') : (dy > 0 ? 's' : 'n');
         }
@@ -7431,14 +7533,15 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
 
   // with the fixtures put in, whatever else was read in their place goes; a worktop under a basin stays
   function fitted(o) { const X = fixtures(o); addFittings(X, o); const cut = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)), F = furniture(o); return [...F.filter(q => !X.some(x => x.kind === 'basin' ? cut(q, x) > q.w * q.h * 0.6 : cut(q, x) > Math.min(q.w * q.h, x.w * x.h) * 0.3)).map(q => X.some(x => x.kind === 'basin' && cut(q, x) > x.w * x.h * 0.4) ? review({ ...q, kind: 'box' }, 0.4) : q), ...X]; }
-  function furniture({ walls, ink, th = 0, ppm, width: W, height: H, words = [], stairs: ST = [] }) {
+  function furniture({ walls, ink, seg, roomHints = seg?.room, th = 0, ppm, width: W, height: H, words = [], stairs: ST = [] }) {
     if (!walls.length || !(ppm > 0) || !ink) return []; const letters = unlettered(ink, W, H), pale = (ink.rendered || ink.pale || ink).slice(); { const gone = new Uint8Array(pale.length); let any = 0; for (let i = 0; i < gone.length; i++) if (ink[i] && !letters[i]) { gone[i] = 1; any = 1; } if (any) { const d = dist(gone, W, H, 1); for (let i = 0; i < gone.length; i++) if (d[i] < 2.5 && !letters[i]) pale[i] = 0; } } for (const s of ST) for (let y = Math.max(0, s.y - 3); y <= Math.min(H - 1, s.y + s.h + 3); y++) for (let x = Math.max(0, s.x - 3); x <= Math.min(W - 1, s.x + s.w + 3); x++) pale[y * W + x] = 0;
     const m = new Uint8Array(W * H), half = Math.max(th / 2 + 2, ppm * 0.05, 4), xs = walls.flatMap(w => [w.a[0], w.b[0]]), ys = walls.flatMap(w => [w.a[1], w.b[1]]), X0 = Math.min(...xs), X1 = Math.max(...xs), Y0 = Math.min(...ys), Y1 = Math.max(...ys);
     for (let y = Math.max(0, Y0 | 0); y < Math.min(H, Y1); y++) for (let x = Math.max(0, X0 | 0); x < Math.min(W, X1); x++) m[y * W + x] = pale[y * W + x];
     const wipe = (x0, y0, x1, y1, f) => { for (let y = Math.max(0, Math.floor(y0)); y <= Math.min(H - 1, y1); y++) for (let x = Math.max(0, Math.floor(x0)); x <= Math.min(W - 1, x1); x++) if (f(x, y)) m[y * W + x] = 0; }, keep = [];
     for (const w of walls) { const L = segLen(w), u = dirOf(w); wipe(Math.min(w.a[0], w.b[0]) - half, Math.min(w.a[1], w.b[1]) - half, Math.max(w.a[0], w.b[0]) + half, Math.max(w.a[1], w.b[1]) + half, (x, y) => Math.abs(off([x, y], w)) <= half && pos([x, y], w) > -half && pos([x, y], w) < L + half);
       for (const o of w.ops || []) if (o.k !== 'w') { const g = o.e - o.s, mid = (o.s + o.e) / 2, c = [w.a[0] + u[0] * mid, w.a[1] + u[1] * mid]; keep.push({ c, g }); if (o.k !== 'd') continue; for (const h of o.pair ? [o.s, o.e] : [o.hinge ? o.e : o.s]) { const r = (o.pair ? g / 2 : g) * 1.13, q = [w.a[0] + u[0] * h, w.a[1] + u[1] * h], sd = o.side < 0 ? -1 : 1; wipe(q[0] - r, q[1] - r, q[0] + r, q[1] + r, (x, y) => hyp(x - q[0], y - q[1]) <= r && off([x, y], w) * sd > -half && Math.abs(pos([x, y], w) - mid) < g * 0.65); } } }
-    const near = (x0, y0, x1, y1) => { const o = {}; for (const w of walls) { const lv = Math.abs(w.b[1] - w.a[1]) < Math.abs(w.b[0] - w.a[0]), [i, j] = lv ? [0, 1] : [1, 0], lo = Math.min(w.a[i], w.b[i]), hi = Math.max(w.a[i], w.b[i]), a = lv ? x0 : y0, b = lv ? x1 : y1; if (Math.min(hi, b) - Math.max(lo, a) < (b - a) * 0.6) continue; const v = (w.a[j] + w.b[j]) / 2, r = half + ppm * 0.2; if (lv) { if (Math.abs(y0 - v) < r) o.n = 1; if (Math.abs(y1 - v) < r) o.s = 1; } else { if (Math.abs(x0 - v) < r) o.w = 1; if (Math.abs(x1 - v) < r) o.e = 1; } } return o; };
+    // Allow for rounding when reclassifying symbols changes the door scale.
+    const near = (x0, y0, x1, y1) => { const o = {}; for (const w of walls) { const lv = Math.abs(w.b[1] - w.a[1]) < Math.abs(w.b[0] - w.a[0]), [i, j] = lv ? [0, 1] : [1, 0], lo = Math.min(w.a[i], w.b[i]), hi = Math.max(w.a[i], w.b[i]), a = lv ? x0 : y0, b = lv ? x1 : y1; if (Math.min(hi, b) - Math.max(lo, a) < (b - a) * 0.6) continue; const v = (w.a[j] + w.b[j]) / 2, r = half + ppm * 0.2 + (roomHints ? 0.5 : 0); if (lv) { if (Math.abs(y0 - v) < r) o.n = 1; if (Math.abs(y1 - v) < r) o.s = 1; } else { if (Math.abs(x0 - v) < r) o.w = 1; if (Math.abs(x1 - v) < r) o.e = 1; } } return o; };
     // straight strokes, level and upright, allowing for a little wander
     const lines = [[], []], tol = Math.max(1, Math.round(ppm * 0.02)), jump = Math.max(2, Math.round(ppm * 0.03)), any = new Uint8Array(m.length); { const d = dist(m, W, H, 1); for (let i = 0; i < m.length; i++) any[i] = d[i] <= tol ? 1 : 0; }
     for (let o = 0; o < 2; o++) { const A = o ? H : W, B = o ? W : H, on = (a, b) => any[o ? a * W + b : b * W + a], raw = []; for (let b = 1; b < B - 1; b++) for (let a = 0; a < A;) { if (!on(a, b)) { a++; continue; } let e = a, last = a; while (e < A && e - last <= jump) { if (on(e, b)) last = e; e++; } if (last - a > ppm * 0.33) raw.push([b, a, last]); a = last + jump + 1; }
@@ -7497,6 +7600,8 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
       else if (lo >= (rm === 'bed' ? 0.8 : 1.05) && rm !== 'bath' && rm !== 'kitchen' && rm !== 'office' && lo <= 2.3 && hi >= 1.85 && hi <= 2.45 && (lo >= 1.15 || short.some(k => ww[k]))) { kind = 'bed'; const b = short.find(k => ww[k]) || back; face = b && short.includes(b) ? OP[b] : short[1]; if (lo > 1.7 && back && !short.some(k => ww[k])) face = OP[back]; }
       else if (back && lo <= 0.72 && hi >= 0.7) { kind = 'cupboard'; face = OP[back]; } else if (back && lo > 0.72 && lo <= 1.1 && hi >= 1.3) { kind = 'sofa'; face = OP[back]; } else if (lo < 0.62 && hi < 0.75) kind = 'box';
       if (kind === 'cupboard') kind = rm === 'kitchen' || rm === 'living' ? 'worktop' : rm === 'office' ? 'table' : rm === 'bath' ? 'box' : kind; if (rm === 'bath' || (rm === 'kitchen' && kind === 'sofa')) kind = rm === 'bath' ? 'box' : 'worktop'; if (rm === 'office' && kind === 'sofa') kind = 'table';
+      if (roomHints && !rm && (kind === 'cupboard' || kind === 'table') &&
+          roomHints[Math.floor(p.y+p.h/2)*W + Math.floor(p.x+p.w/2)] === 3) kind = 'worktop';
       const score = head ? 0.95 : p.fit * (kind === 'box' || kind === 'cupboard' || (kind === 'table' && hi > 2.5 * lo) ? 0.65 : 1);
       return review({ x: Math.round(p.x), y: Math.round(p.y), w: Math.round(p.w), h: Math.round(p.h), kind, face }, score);
     });
@@ -7505,7 +7610,7 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     // panel (often a patterned end cushion) along the same backing wall.
     if (ink.rendered) {
       const panels = parts(ink, W, H, 0).list.filter(p => p &&
-        Math.min(p.w, p.h) >= ppm * 0.21 && Math.max(p.w, p.h) <= ppm * 0.52);
+        Math.min(p.w, p.h) >= ppm * 0.21 && Math.max(p.w, p.h) <= ppm * 0.52 + (roomHints ? 1 : 0));
       const plain = p => p.n > p.w * p.h * 0.88;
       for (const p of panels) {
         if (!plain(p)) continue;
@@ -7840,6 +7945,20 @@ const HUES = { '1': 0x5AA9E6, '2': 0x45D0B8, '3': 0x9C8CFF, '4': 0xF2A65A };
     tell('Recognising rooms and openings', 0.3);
     const { width, height } = source, k = Math.min(1, 1024 / Math.max(width, height));
     const c = canvas(width * k, height * k);
+    // Normalize reverse prints before downsampling so narrow white strokes
+    // survive. Keep the original canvas for ink geometry, OCR and display.
+    const image = pixels(source), d = image.data, hist = new Uint32Array(256);
+    const luminance = i => Math.round(0.299*d[i] + 0.587*d[i+1] + 0.114*d[i+2]);
+    for (let i = 0; i < d.length; i += 4) hist[luminance(i)]++;
+    let paper = 0, remaining = width * height / 2;
+    while (remaining > hist[paper]) remaining -= hist[paper++];
+    if (paper < 128) {
+      for (let i = 0; i < d.length; i += 4) {
+        d[i] = d[i+1] = d[i+2] = Math.floor((255-luminance(i)) * 255 / (255-paper));
+      }
+      source = canvas(width, height);
+      source.getContext('2d').putImageData(image, 0, 0);
+    }
     c.getContext('2d').drawImage(source, 0, 0, c.width, c.height);
     const rgba = pixels(c).data, urls = [];
     function url(blob, type = 'text/javascript') {

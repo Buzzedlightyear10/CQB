@@ -381,3 +381,50 @@ test('segmented openings stay on their wall, with uncertain swings flagged', () 
   assert.ok(ops.find(o => o.k === 'd').doubt);
   assert.deepEqual(R.read(img, { seg: { room: new Uint8Array(room.length), icon } }).walls, plain.walls);
 });
+
+test('a split door label spans one doorway even when the swing crosses it', () => {
+  const img = new Sheet(400, 300), room = new Uint8Array(400*300), icon = new Uint8Array(room.length);
+  for (const [x,y,u,v] of [[40,40,360,40],[40,240,360,240],[40,40,40,240],[360,40,360,240]]) img.line(x,y,u,v,8);
+  for (let y = 36; y <= 244; y++) for (let x = 36; x <= 364; x++) {
+    const i = y*400+x;
+    room[i] = x <= 44 || x >= 356 || y <= 44 || y >= 236 ? 2 : 4;
+    if (y >= 236 && x >= 200 && x < 236 && (x < 215 || x >= 221)) icon[i] = 2;
+  }
+  const doors = R.read(img, {seg:{room,icon}}).walls.flatMap(w => w.ops.filter(o => o.k === 'd'));
+  assert.equal(doors.length, 1);
+  assert.ok(doors[0].e-doors[0].s >= 35);
+});
+
+test('ambiguous room labels keep ink walls and add a missed pane only on a wall', () => {
+  const { sheet, truth } = house('solid'), W = sheet.width;
+  const room = new Uint8Array(W*sheet.height).fill(11), icon = new Uint8Array(room.length);
+  for (const {a,b} of truth) {
+    for (let y = a[1]-8; y <= b[1]+8; y++) room.fill(2, y*W+a[0]-8, y*W+b[0]+9);
+  }
+  for (let y = 170; y < 250; y++) room.fill(4, y*W+180, y*W+240);
+  for (const y0 of [130, 300]) for (let y = y0-6; y <= y0+6; y++) icon.fill(1, y*W+510, y*W+590);
+  const before = R.read(sheet), after = R.read(sheet, {seg:{room,icon}});
+  const geometry = r => r.walls.map(({a,b}) => [a,b]);
+  const windows = r => r.walls.flatMap(w => w.ops.filter(o => o.k === 'w'));
+  assert.deepEqual(geometry(after), geometry(before));
+  assert.equal(windows(after).length, windows(before).length+1);
+});
+
+test('ambiguous room labels respect the ink reader’s rejection of scattered print', () => {
+  const img = new Sheet(400, 300), room = new Uint8Array(400*300).fill(11), icon = new Uint8Array(room.length);
+  for (let x = 40; x <= 360; x += 10) {
+    img.line(x, 39, x, 41, 2);
+    img.line(x, 239, x, 241, 2);
+  }
+  for (let y = 40; y <= 240; y += 10) {
+    img.line(39, y, 41, y, 2);
+    img.line(359, y, 361, y, 2);
+  }
+  for (let y = 36; y <= 244; y++) for (let x = 36; x <= 364; x++) {
+    if (x <= 44 || x >= 356 || y <= 44 || y >= 236) room[y*400+x] = 2;
+    else if (x < 70) room[y*400+x] = 4;
+    if (x >= 140 && x <= 190 && y <= 44) icon[y*400+x] = 1;
+  }
+  assert.equal(R.read(img).walls.length, 0);
+  assert.equal(R.read(img, {seg:{room,icon}}).walls.length, 0);
+});

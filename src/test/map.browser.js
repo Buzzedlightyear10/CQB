@@ -33,16 +33,20 @@ const JOBS = {
     const k = await start(b, base, { serviceWorkers: 'block' }), { p } = k;
     await k.list();
     assert.equal(await p.evaluate(async () => !!(await caches.match(new URL('mk/cubicasa_seg.onnx', location.href)))), false);
-    const run = () => p.evaluate(async () => {
+    const run = dark => p.evaluate(async dark => {
       const c = MapKit.canvas(339, 253), g = c.getContext('2d');
-      g.fillStyle = 'white'; g.fillRect(0, 0, 339, 253);
-      g.lineWidth = 9; g.strokeRect(36, 32, 260, 175);
+      g.fillStyle = dark ? '#104078' : 'white'; g.fillRect(0, 0, 339, 253);
+      g.strokeStyle = dark ? 'white' : 'black';
+      g.lineWidth = 10; g.strokeRect(36, 32, 260, 175);
       const { room, icon } = await MapKit.segment(c, () => {});
-      return [room.length, icon.length, room.includes(2)];
-    });
-    assert.deepEqual(await run(), [339*253, 339*253, true]);
+      return [room.length, icon.length, room.filter(v => v === 2).length,
+        g.getImageData(0, 0, 1, 1).data[0]];
+    }, dark);
+    const light = await run(false);
+    assert.deepEqual(light.slice(0, 2), [339*253, 339*253]);
+    assert.ok(light[2] > 0);
     await k.c.setOffline(true);
-    assert.deepEqual(await run(), [339*253, 339*253, true]);
+    assert.deepEqual(await run(true), [339*253, 339*253, light[2], 16]);
     await k.c.setOffline(false);
     await p.evaluate(async () => (await caches.open('cqb-mapkit-v1')).delete(new URL('mk/cubicasa_seg.onnx', location.href)));
     await p.route('**/cubicasa_seg.onnx', route => route.fulfill({ status: 404 }));
