@@ -46,7 +46,7 @@
     if (got.style === 'solid' && words.length) { tell('Checking the walls against the lettering', 0.96); await paint(); const g2 = R.read(px, { words, seg }); if (g2.walls.length) got = g2; }
     const sc = R.findScale({ ...got, width: small.width, height: small.height, words, pagePxPerM: src.pagePxPerM && !flat.changed ? src.pagePxPerM * k : 0 });
     const all = { ...got, ppm: sc.ppm, width: small.width, height: small.height, words }, steps = R.stairs(all), fit = R.furnish({ ...all, stairs: steps });
-    return { ...(src.sheet && !flat.changed ? { sheet: { id: src.sheet, k: small.width / src.canvas.width } } : {}), img: await blobOf(small), w: small.width, h: small.height, ppm: sc.ppm, scaleFrom: sc.from, reads: sc.reads, blind, modelNote, th: got.th, walls: fit.walls.map(w => ({ a: w.a.map(Math.round), b: w.b.map(Math.round), ops: w.ops })), stairs: steps.map(s => ({ x: s.x, y: s.y, w: s.w, h: s.h, up: s.up, ...(s.dn ? { dn: true } : {}) })), items: fit.items };
+    return { ...(src.sheet && !flat.changed ? { sheet: { id: src.sheet, k: small.width / src.canvas.width } } : {}), img: await blobOf(small), w: small.width, h: small.height, ppm: sc.ppm, scaleFrom: sc.from, reads: sc.reads, blind, modelNote, words: words.slice(0, 400).map(({ text, x0, y0, x1, y1 }) => ({ text: String(text).slice(0, 60), x0, y0, x1, y1 })), th: got.th, walls: fit.walls.map(w => ({ a: w.a.map(Math.round), b: w.b.map(Math.round), ops: w.ops })), stairs: steps.map(s => ({ x: s.x, y: s.y, w: s.w, h: s.h, up: s.up, ...(s.dn ? { dn: true } : {}) })), items: fit.items };
   }
   const isPdf = f => /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name || '');
   // opens the chosen files; a PDF with several pages asks which of them are floors
@@ -112,6 +112,7 @@
       <div class="mb-page-v"><svg class="mb-svg" role="group" aria-label="Drawing with the walls found on it"></svg><div class="mb-zoom"><button type="button" class="mp-b" data-z="1.35" aria-label="Zoom in">+</button><button type="button" class="mp-b" data-z="0.74" aria-label="Zoom out">−</button><button type="button" class="mp-b" data-z="0">Fit</button></div></div><p class="mb-hint" role="status"></p><div class="mb-sel"></div></div>
       <div class="mb-side"><section class="mb-card"><h2>Size</h2><p class="mb-scale"></p><div class="row"><button class="btn small" type="button" data-len>Correct the size</button></div><form class="mb-len" hidden><label>Length of that line <input name="v" autocomplete="off" placeholder="3.5 m or 11'6&quot;"></label><button class="btn small primary">Set</button></form></section>
       <section class="mb-card"><label class="mb-row">Name <input class="mb-name" maxlength="60" value="${esc(m.name)}"></label><label class="mb-row">Wall height <span><input class="mb-wh" type="number" inputmode="decimal" min="2.1" max="8" step="0.1" value="${m.wallH}"> m</span></label></section>
+      <section class="mb-card"><h2>Read wrong?</h2><p class="sub">Correct the map here, then save a copy to send in. The file holds your drawing and your corrections. Nothing is sent by itself.</p><label class="mb-note">What was wrong?<textarea rows="2" maxlength="500">${esc(m.note || '')}</textarea></label><button class="btn small" type="button" data-copy>Save a copy to send</button></section>
       <section class="mb-card"><h2>Surroundings</h2><p class="sub">Add photos of the area for scenery outside: roads, alleys and nearby buildings to look at. Sides are as on the drawing.</p><div class="mb-around"></div></section></div></div></div>`;
     const $ = s => host.querySelector(s), svg = $('.mb-svg'), hint = t => { $('.mb-hint').textContent = t; };
     let st = 0; const save = () => { clearTimeout(st); st = setTimeout(async () => { await put(m); if (full && $('.mb-hint')) hint('This device is out of storage. The map will be lost when you close the app; delete a map to make room.'); }, 300); };
@@ -119,6 +120,17 @@
     const back = () => { const u = undo.pop(); if (!u) return; const q = JSON.parse(u); if (!m.floors[q.fi]) return; fi = q.fi; Object.assign(F(), { walls: q.walls, stairs: q.stairs, items: q.items }); q.scales.forEach(([ppm, scaleFrom], i) => Object.assign(m.floors[i], { ppm, scaleFrom })); sel = null; draw(); save(); };
     const dir = w => { const L = hyp(w.b[0] - w.a[0], w.b[1] - w.a[1]) || 1; return [(w.b[0] - w.a[0]) / L, (w.b[1] - w.a[1]) / L, L]; }, along = (w, p) => { const [x, y] = dir(w); return (p[0] - w.a[0]) * x + (p[1] - w.a[1]) * y; }, away = (w, p) => { const [x, y, L] = dir(w), t = clamp(along(w, p), 0, L); return hyp(p[0] - w.a[0] - x * t, p[1] - w.a[1] - y * t); };
     const px = () => (cv ? cv.w : 1) / (svg.clientWidth || 600); // drawing pixels per screen pixel
+    // The drawing as the reader saw it, with the map as corrected: what is needed to teach it. Surroundings photos stay here.
+    const inText = b => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(b); });
+    async function sendCopy() {
+      const floors = [];
+      for (const f of m.floors) floors.push({ img: await inText(f.img), w: f.w, h: f.h, ppm: f.ppm, th: f.th, walls: f.walls.map(w => ({ a: w.a, b: w.b, ops: (w.ops || []).map(({ k, s, e, side, hinge, pair }) => ({ k, s, e, side, hinge, pair })) })), stairs: (f.stairs || []).map(({ x, y, w, h, up, dn }) => ({ x, y, w, h, up, dn })), items: (f.items || []).map(({ kind, x, y, w, h, face }) => ({ kind, x, y, w, h, face })), words: f.words || [] });
+      const file = new File([JSON.stringify({ app: 'cqb-map', v: 1, name: m.name, note: m.note || '', saved: Date.now(), wallH: m.wallH, floors })], (m.name.replace(/[^\w -]+/g, '').trim() || 'map') + '.cqbmap.json', { type: 'application/json' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+      const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+    }
+    $('.mb-note textarea').oninput = e => { m.note = e.target.value; save(); };
+    $('[data-copy]').onclick = () => sendCopy().catch(() => hint('The copy could not be made on this device.'));
     const thick = f => f.th || 0.13 * f.ppm;
     function view() { svg.setAttribute('viewBox', `${cv.x} ${cv.y} ${cv.w} ${cv.h}`); }
     function fit() { const f = F(), W = svg.clientWidth || 600, H = svg.clientHeight || 420, k = Math.max(f.w / W, f.h / H) * 1.03; cv = { w: W * k, h: H * k, x: (f.w - W * k) / 2, y: (f.h - H * k) / 2 }; view(); draw(); }
