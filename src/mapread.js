@@ -1196,7 +1196,7 @@
 
   // ---------- furniture ----------
   // Pieces drawn as clear boxes, inside the building and clear of the doors. What each one is comes from its size and the wall behind it.
-  function maskedFlights(lines, mask, W, H, ppm, bounds, pale) {
+  function maskedFlights(lines, mask, W, H, ppm, bounds, pale, dark) {
     const area = q => q.w * q.h;
     // Even a fragment can confirm a drawn run. Count actual foreground
     // pixels so a hollow or L-shaped component cannot confirm its whole box.
@@ -1221,6 +1221,26 @@
         on = next;
       }
       return count;
+    }
+    // The stairs mask sometimes covers just one corner of a shower.
+    // Search for both diagonals, with clear space between their arms.
+    function crossedTray(p) {
+      const r = Math.min(p.w, p.h) * .4;
+      const ink = (x, y) => pale[Math.round(y) * W + Math.round(x)];
+      for (let x = p.x0; x <= p.x0 + p.w; x += 3) {
+        for (let y = p.y0; y <= p.y0 + p.h; y += 3) {
+          let hits = 0, clear = 0;
+          for (let i = 3; i <= 9; i++) for (const sign of [-1, 1]) {
+            const d = sign * r * i / 9;
+            if (!ink(x + d, y) && !ink(x, y + d)) clear++;
+            for (const m of [-1, 1]) {
+              for (let j = -3; j <= 3; j++) if (ink(x + d, y + m * d + j)) { hits++; break; }
+            }
+          }
+          if (hits >= 23 && clear >= 9) return true;
+        }
+      }
+      return false;
     }
     // On shallow entrance steps the model sometimes marks just the
     // two ends. Join aligned fragments only across two drawn tread edges.
@@ -1260,6 +1280,9 @@
       // Exterior flights may sit just beyond the traced walls.
       if (gap > ppm * 1.5) continue;
       const across = bands(p, true), down = bands(p, false);
+      // A compact square with no repeated tread edges on a blueprint
+      // is often a shower tray, even when the mask fills it completely.
+      if (dark && !joined && long < 1.5 && short > long * .75 && Math.max(across, down) <= 3 && crossedTray(p)) continue;
       // A small patch on bedding or a shower can otherwise erase the item.
       if (!joined && Math.max(across, down) < 3 && (gap > 0 || (fill < 0.75 && short < 1.8))) continue;
       if (kept.some(q => Math.min(x + p.w, q.x + q.w) > Math.max(x, q.x) &&
@@ -1316,7 +1339,7 @@
           if (low !== high) landing = o ? (low ? 'w' : 'e') : (low ? 'n' : 's');
         }
         run.forEach(t => used.add(t)); out.push(o ? { x: r, y: p, w: e - r, h: q - p, long: 1, landing } : { x: p, y: r, w: q - p, h: e - r, long: 0, landing }); } }
-    const candidates = stairMask?.length === W * H ? maskedFlights(out, stairMask, W, H, ppm, B, pale) : out;
+    const candidates = stairMask?.length === W * H ? maskedFlights(out, stairMask, W, H, ppm, B, pale, ink.dark) : out;
     const A = q => q.w * q.h; candidates.sort((p, q) => A(q) - A(p)); return candidates.filter((q, i) => !candidates.slice(0, i).some(p => Math.min(p.x + p.w, q.x + q.w) > Math.max(p.x, q.x) && Math.min(p.y + p.h, q.y + q.h) > Math.max(p.y, q.y))).slice(0, 6).map(q => {
       let up = q.landing || (q.long ? 'e' : 'n'), dn = false, bd = ppm * 1.6; for (const w of words) { const u = /^\W*up\W*$/i.test(w.text), d = /^\W*(dn|down)\W*$/i.test(w.text); if (!u && !d) continue; const cx = (w.x0 + w.x1) / 2, cy = (w.y0 + w.y1) / 2, gap = hyp(Math.max(q.x - cx, cx - q.x - q.w, 0), Math.max(q.y - cy, cy - q.y - q.h, 0)); if (gap > bd) continue; bd = gap; dn = d; const start = q.long ? cx < q.x + q.w / 2 : cy < q.y + q.h / 2; up = q.long ? (start === u ? 'e' : 'w') : (start === u ? 's' : 'n'); }
       return { x: Math.round(q.x), y: Math.round(q.y), w: Math.round(q.w), h: Math.round(q.h), up, dn }; });

@@ -584,3 +584,19 @@ test('a fine mullion does not make a small second window', () => {
   const panes = R.read(img, { seg: { room, icon } }).walls.flatMap(w => w.ops);
   assert.deepEqual(panes.map(o => Math.round(o.e-o.s)).sort(), [60,90]);
 });
+
+test('a compact shower X with a strong stairs mask has no treads', () => {
+  const width = 300,
+    height = 300,
+    ink = new Uint8Array(width * height),
+    stairMask = ink.slice();
+  ink.dark = true;
+  for (let y = 0; y < 70; y++)
+    for (let x = 0; x < 70; x++) {
+      const i = (100 + y) * width + 100 + x;
+      stairMask[i] = 1;
+      if (Math.abs(x - y) < 2 || Math.abs(x + y - 69) < 2) ink[i] = 1;
+    }
+  const walls = [{ a: [30, 30], b: [270, 270], ops: [] }];
+  assert.deepEqual(R.stairs({ width, height, ink, stairMask, walls, ppm: 80 }), []);
+});
