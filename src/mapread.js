@@ -1558,9 +1558,11 @@
       if (roomHints && !rm && (kind === 'cupboard' || kind === 'table') &&
           roomHints[Math.floor(p.y+p.h/2)*W + Math.floor(p.x+p.w/2)] === 3) kind = 'worktop';
       if (counter(p) && (!rm || rm === 'kitchen')) { kind = 'worktop'; face = back ? OP[back] : w >= h ? 's' : 'e'; }
+      // a long shallow shape against a living room wall is a fireplace or a doorway's lining, not a kitchen worktop
+      if (kind === 'worktop' && rm === 'living') return null;
       const score = head ? 0.95 : p.fit * (kind === 'box' || kind === 'cupboard' || (kind === 'table' && hi > 2.5 * lo) ? 0.65 : 1);
       return review({ x: Math.round(p.x), y: Math.round(p.y), w: Math.round(p.w), h: Math.round(p.h), kind, face }, score);
-    });
+    }).filter(Boolean);
     // In shaded drawings separate seat cushions can survive even when the
     // outline merges with the wall. Require two matching seats and a third
     // panel (often a patterned end cushion) along the same backing wall.
@@ -1696,8 +1698,17 @@
           if (hits >= 14 && clear >= 13) return side;
         }
     }
+    // shorten one end of a wall by d pixels (its far end when last); not where an opening already stands
+    function cut(end, d, last) {
+      if (!d) return true;
+      const w = end.of || end, atStart = end.of ? last : !last, L = segLen(w), [x, y] = dirOf(w);
+      if (w.ops.some(o => (atStart ? o.s < d : o.e > L - d))) return false;
+      if (atStart) { w.a = [w.a[0] + x * d, w.a[1] + y * d]; for (const o of w.ops) { o.s -= d; o.e -= d; } }
+      else w.b = [w.b[0] - x * d, w.b[1] - y * d];
+      return true;
+    }
     const weakGlass = new Set();
-    const ends = walls.flatMap((w) => [w, { a: w.b, b: w.a, ops: w.ops }]);
+    const ends = walls.flatMap((w) => [w, { a: w.b, b: w.a, ops: w.ops, of: w }]);
     for (const w of walls) {
       const u = dirOf(w),
         L = segLen(w),
@@ -1785,9 +1796,21 @@
         if (b[0] < w.b[0] || (b[0] === w.b[0] && b[1] <= w.b[1])) continue;
         if (t <= L || t > L + 2.3 * ppm || Math.abs((b[0] - w.b[0]) * u[1] - (b[1] - w.b[1]) * u[0]) > th / 2) continue;
         if (angDiff(angOf(w), angOf(other)) > 5 || pos(other.b, w) <= t) continue;
-        const side = fold(w.b, b) || fold([w.b[0] + u[0] * th, w.b[1] + u[1] * th], b);
+        let side = fold(w.b, b) || fold([w.b[0] + u[0] * th, w.b[1] + u[1] * th], b), from = w.b, to = b;
+        // A jamb can be traced a little way into the doorway, over half of one leaf. Look back along each side:
+        // the whole symbol must be there, on clear paper, and the wall is then cut back to it.
+        // Wardrobes stand on inside walls; on the outline the same slanting strokes are a fireplace or a bay.
+        const rim = [0, 1].some((j) => walls.every((q) => Math.min(q.a[j], q.b[j]) > w.b[j] - th * 1.5) || walls.every((q) => Math.max(q.a[j], q.b[j]) < w.b[j] + th * 1.5));
+        for (let k = 3; !rim && !side && k <= 0.45 * ppm; k += 3)
+          for (const [back, on] of [[k, 0], [0, k], [k, k]]) {
+            const p = [w.b[0] - u[0] * back, w.b[1] - u[1] * back], q = [b[0] + u[0] * on, b[1] + u[1] * on];
+            if (back > L - th || on > segLen(other) - th || !(side = fold(p, q))) continue;
+            if (!(cut(w, back, true) && cut(other, on, false))) side = undefined;
+            else { from = p; to = q; }
+            break;
+          }
         if (side) {
-          walls.push({ a: w.b, b, ops: [{ k: 'd', s: 0, e: t - L, side, hinge: 0, doubt: true }] });
+          walls.push({ a: from, b: to, ops: [{ k: 'd', s: 0, e: hyp(to[0] - from[0], to[1] - from[1]), side, hinge: 0, doubt: true }] });
           break;
         }
       }

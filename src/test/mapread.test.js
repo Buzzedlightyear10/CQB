@@ -720,3 +720,19 @@ test('sizes that already agree are left as written', () => {
   const got = sized('49\'-0"', '46\'-0"'); // 860/14.94 = 57.6 and 800/14.02 = 57.1
   assert.ok(Math.abs(got.ppm - 57.4) < 2, JSON.stringify(got));
 });
+
+test('a folding door is found when a jamb was traced too far into the doorway', () => {
+  const width = 360, height = 300, ink = new Uint8Array(width * height);
+  ink.dark = true;
+  for (let x = 0; x <= 80; x++) { const y = Math.round(100 - Math.min(x, 80 - x) * 0.7); for (let d = -2; d <= 2; d++) ink[(y + d) * width + 100 + x] = 1; }
+  const wall = (x, t) => ({ a: [x, 100], b: [t, 100], ops: [] });
+  for (const walls of [[wall(50, 124), wall(180, 240)], [wall(50, 100), wall(156, 240)], [wall(240, 180), wall(124, 50)]]) {
+    const frame = [[[20, 20], [340, 20]], [[340, 20], [340, 280]], [[20, 280], [340, 280]], [[20, 20], [20, 280]]].map(([a, b]) => ({ a, b, ops: [] }));
+    const fit = R.furnish({ width, height, ink, walls: [...walls, ...frame], ppm: 70, th: 10, style: 'solid' });
+    const open = x => fit.walls.filter(w => Math.abs(w.a[1] - 100) < 3 && Math.abs(w.b[1] - 100) < 3).every(w => { const lo = Math.min(w.a[0], w.b[0]), hi = Math.max(w.a[0], w.b[0]); return x < lo || x > hi || w.ops.some(o => o.k === 'd' && Math.abs(x - w.a[0]) >= o.s && Math.abs(x - w.a[0]) <= o.e); });
+    assert.ok(fit.walls.some(w => w.ops.some(o => o.k === 'd' && o.e - o.s >= 65)) && open(112) && open(140) && open(168), JSON.stringify(fit.walls));
+    // the same strokes on the outline of the house are a fireplace, and the wall stays
+    const outer = R.furnish({ width, height, ink, walls, ppm: 70, th: 10, style: 'solid' });
+    assert.ok(!outer.walls.some(w => w.ops.some(o => o.k === 'd' && o.e - o.s > 75)), JSON.stringify(outer.walls));
+  }
+});
