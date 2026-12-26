@@ -702,3 +702,21 @@ test('a merged porch window mask is split at the two framed slots', () => {
     [110, 250]
   );
 });
+
+// ---------- sizes written with a dotted nought ----------
+const sized = (acrossText, upText) => {
+  const W = 1100, H = 1100, ink = new Uint8Array(W * H), line = (x0, y0, x1, y1) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) ink[y * W + x] = 1; };
+  const walls = [[[150, 150], [1010, 150]], [[1010, 150], [1010, 950]], [[150, 950], [1010, 950]], [[150, 150], [150, 950]]].map(([a, b]) => ({ a, b, ops: [] }));
+  line(150, 80, 1010, 81); line(150, 68, 151, 93); line(1009, 68, 1010, 93); // 860 px across
+  line(70, 150, 71, 950); line(58, 150, 83, 151); line(58, 949, 83, 950); // 800 px up
+  const at = (text, x, y, vert) => ({ text, x0: x - (vert ? 11 : 45), y0: y - (vert ? 45 : 11), x1: x + (vert ? 11 : 45), y1: y + (vert ? 45 : 11), vert });
+  return R.findScale({ walls, th: 12, words: [at(acrossText, 580, 62, false), at(upText, 48, 550, true)], width: W, height: H, ink });
+};
+test('a nought read as an 8 or 9 is put back when the two overall sizes then agree', () => {
+  const got = sized('49\'-0"', '34\'-8"'); // 40 by 34 feet, misread
+  assert.equal(got.from, 'read'); assert.ok(got.ppm > 69 && got.ppm < 79, JSON.stringify(got));
+});
+test('sizes that already agree are left as written', () => {
+  const got = sized('49\'-0"', '46\'-0"'); // 860/14.94 = 57.6 and 800/14.02 = 57.1
+  assert.ok(Math.abs(got.ppm - 57.4) < 2, JSON.stringify(got));
+});

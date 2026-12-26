@@ -1182,6 +1182,26 @@
       if (V.length === 2) { const a = room(w, 0), b = room(w, 1); for (const [p, r, k] of [[0, 1, 0.9], [1, 0, 0.86]]) if (a && b) for (const t of [th, 0]) { const x = (a - t) / V[p], y = (b - t) / V[r]; if (Math.abs(Math.log(x / y)) < 0.09) o.push([Math.sqrt(x * y), k * 1.25 * (t ? 1 : 0.95)]); else { o.push([x, k * 0.4], [y, k * 0.4]); } } }
       else { for (const [L, k] of lengths(w, w.vert ? 1 : 0)) o.push([L / V[0], k]); if (!w.vert) for (const [L, k] of lengths(w, 1)) o.push([L / V[0], k * 0.8]); for (const ax of [0, 1]) { const r = room(w, ax); if (r) o.push([(r - th) / V[0], 0.35]); } }
       return { o: o.filter(v => v[0] > 0 && isFinite(v[0])), free: !q.m, n: V }; });
+    // A dotted or slashed nought is often read as an 8 or a 9 (40'-0" comes back as 49-0"). The overall width and height
+    // check each other: when they disagree badly, and putting the noughts back makes them agree, that was the reading.
+    const overall = () => {
+      const box = [[Math.min(...xs), Math.max(...xs)], [Math.min(...ys), Math.max(...ys)]], side = [[], []];
+      for (const { w, q } of M) {
+        if (!q.m || q.m.length !== 1 || q.unit !== 'ft') continue;
+        const c = [(w.x0 + w.x1) / 2, (w.y0 + w.y1) / 2];
+        for (const ax of [0, 1]) { if (c[1 - ax] > box[1 - ax][0] - size * 0.005 && c[1 - ax] < box[1 - ax][1] + size * 0.005) continue; // written outside the building, beside that side
+          const full = box[ax][1] - box[ax][0], L = lengths(w, ax).filter(([t]) => t > full * 0.82 && t < full * 1.08).sort((p, r) => r[1] - p[1])[0];
+          if (L) side[ax].push({ px: L[0], m: q.m[0] }); }
+      }
+      const noughts = m => { const inches = Math.round(m / 0.0254), ft = Math.floor(inches / 12), rest = inches % 12, v = n => { const d = String(n), o = [n]; for (let i = 0; i < d.length; i++) if (d[i] === '8' || d[i] === '9') o.push(+(d.slice(0, i) + '0' + d.slice(i + 1))); return o; }; return v(ft).flatMap(f => v(rest).map(r => (f * 12 + r) * 0.0254)).filter(x => x > 0); };
+      for (const a of side[0]) for (const b of side[1]) {
+        if (Math.abs(Math.log((a.px / a.m) / (b.px / b.m))) < Math.log(1.2)) return null;
+        let best = null; for (const x of noughts(a.m)) for (const y of noughts(b.m)) { const d = Math.abs(Math.log((a.px / x) / (b.px / y))), changed = (x !== a.m) + (y !== b.m); if (d < Math.log(1.1) && (!best || changed < best.changed || (changed === best.changed && d < best.d))) best = { d, changed, ppm: Math.sqrt((a.px / x) * (b.px / y)) }; }
+        if (best) return { ppm: best.ppm, from: 'read', reads: 2 };
+      }
+      return null;
+    };
+    if (ink && walls.length) { const o = overall(); if (o) return o; }
     const free = votes.some(v => v.free), likely = s => { const b = span / s; if (b < 1.5 || b > 400) return 0; let k = b < 3 || b > 150 ? 0.7 : 1; if (door) { const d = Math.abs(Math.log(door / s / 0.9)); k *= d < 0.4 ? 1 : d < 0.75 ? 0.8 : 0.45; } return k; };
     let best = null;
     for (const u of free ? ['mm', 'cm', 'm', 'ft'] : ['m']) {
