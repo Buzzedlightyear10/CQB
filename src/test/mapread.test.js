@@ -585,6 +585,35 @@ test('a fine mullion does not make a small second window', () => {
   assert.deepEqual(panes.map(o => Math.round(o.e-o.s)).sort(), [60,90]);
 });
 
+test('blueprint folding leaves bridge aligned jambs and widen a clipped door icon', () => {
+  const width = 360,
+    height = 300,
+    ink = new Uint8Array(width * height);
+  ink.dark = true;
+  for (let x = 0; x <= 80; x++) {
+    const y = Math.round(100 - Math.min(x, 80 - x) * 0.7);
+    for (let d = -2; d <= 2; d++) ink[(y + d) * width + 100 + x] = 1;
+  }
+  const wall = (x, t, ops = []) => ({ a: [x, 100], b: [t, 100], ops });
+  for (const walls of [[wall(50, 100), wall(180, 240)], [wall(50, 240, [{ k: 'd', s: 50, e: 65 }])]]) {
+    const fit = R.furnish({ width, height, ink, walls, ppm: 70, th: 10, style: 'solid' });
+    assert.ok(fit.walls.some((w) => w.ops.some((o) => o.k === 'd' && o.e - o.s >= 65)));
+  }
+});
+
+test('an open porch railing beyond an entrance is not a bank of windows', () => {
+  const width = 400,
+    height = 320,
+    ink = new Uint8Array(width * height);
+  ink.dark = true;
+  const walls = [
+    { a: [50, 100], b: [350, 100], ops: [{ k: 'd', s: 80, e: 150 }] },
+    { a: [50, 230], b: [350, 230], ops: [{ k: 'w', s: 50, e: 100 }] }
+  ];
+  const words = [{ text: 'PORCH', x0: 140, x1: 210, y0: 150, y1: 170 }];
+  assert.equal(R.furnish({ width, height, ink, walls, words, ppm: 70, th: 10, style: 'solid' }).walls.length, 1);
+});
+
 test('a compact shower X with a strong stairs mask has no treads', () => {
   const width = 300,
     height = 300,
@@ -599,4 +628,77 @@ test('a compact shower X with a strong stairs mask has no treads', () => {
     }
   const walls = [{ a: [30, 30], b: [270, 270], ops: [] }];
   assert.deepEqual(R.stairs({ width, height, ink, stairMask, walls, ppm: 80 }), []);
+});
+
+test('thin mixed window and door votes on a continuous blueprint wall are not an exit', () => {
+  const width = 320,
+    height = 300,
+    ink = new Uint8Array(width * height),
+    icon = ink.slice();
+  ink.dark = true;
+  for (let x = 100; x < 155; x++)
+    for (let y = 95; y <= 105; y++) {
+      ink[y * width + x] = 1;
+      icon[y * width + x] = y < 103 ? 1 : 2;
+    }
+  const walls = [{ a: [50, 100], b: [280, 100], ops: [{ k: 'd', s: 50, e: 105 }] }];
+  const fit = R.furnish({ width, height, ink, seg: { icon, room: icon.slice() }, walls, ppm: 70, th: 12, style: 'solid' });
+  assert.equal(fit.walls[0].ops[0]?.k, 'w');
+});
+
+test('wide clear threshold between garage posts is a door', () => {
+  const width = 350,
+    height = 300,
+    ink = new Uint8Array(width * height);
+  ink.dark = true;
+  for (let x = 50; x <= 290; x++) {
+    ink[230 * width + x] = 1;
+    if (x < 70 || x > 270) ink[220 * width + x] = 1;
+  }
+  const walls = [{ a: [50, 220], b: [290, 220], ops: [] }];
+  const words = [{ text: 'GARAGE', x0: 120, x1: 190, y0: 90, y1: 110 }];
+  assert.ok(R.furnish({ width, height, ink, walls, words, ppm: 65, th: 12, style: 'solid' }).walls[0].ops.some((o) => o.k === 'd'));
+});
+
+test('folded pantry door connects to a thin drawn return missed by the wall mask', () => {
+  const width = 300,
+    height = 300,
+    ink = new Uint8Array(width * height);
+  ink.dark = true;
+  for (let t = 0; t <= 80; t++)
+    for (let j = -1; j <= 1; j++) {
+      ink[(80 + j) * width + 100 + t] = 1;
+      ink[(80 + t) * width + 180 + j] = 1;
+      ink[(160 + Math.round(Math.min(t, 80 - t) * 0.8) + j) * width + 100 + t] = 1;
+    }
+  const walls = [{ a: [100, 30], b: [100, 160], ops: [] }];
+  const fit = R.furnish({ width, height, ink, walls, ppm: 70, th: 10, style: 'solid' });
+  assert.ok(fit.walls.some((w) => w.ops.some((o) => o.k === 'd')));
+});
+
+test('a merged porch window mask is split at the two framed slots', () => {
+  const width = 400,
+    height = 300,
+    ink = new Uint8Array(width * height);
+  ink.dark = true;
+  for (let x = 50; x < 350; x++)
+    for (let y = 95; y <= 105; y++) if (Math.abs(y - 100) > 2 || !((x >= 160 && x < 180) || (x >= 300 && x < 320))) ink[y * width + x] = 1;
+  const walls = [
+    {
+      a: [50, 100],
+      b: [350, 100],
+      ops: [
+        { k: 'd', s: 10, e: 70 },
+        { k: 'w', s: 130, e: 180 },
+        { k: 'w', s: 182, e: 250 }
+      ]
+    },
+    { a: [50, 230], b: [350, 230], ops: [{ k: 'w', s: 50, e: 100 }] }
+  ];
+  const words = [{ text: 'PORCH', x0: 140, x1: 210, y0: 150, y1: 170 }];
+  const fit = R.furnish({ width, height, ink, walls, words, ppm: 60, th: 10, style: 'solid' });
+  assert.deepEqual(
+    fit.walls[0].ops.filter((o) => o.k === 'w').map((o) => o.s),
+    [110, 250]
+  );
 });

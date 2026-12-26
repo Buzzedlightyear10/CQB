@@ -1422,6 +1422,16 @@
     const cut = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) *
       Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
     const pieces = furniture(o).filter(q => {
+      // A fireplace surround can look like a sofa. Its continuous flue
+      // line divides the narrow box lengthwise, well inside its outline.
+      if (o.ink?.dark && q.kind==='sofa' && q.doubt) {
+        const vertical=q.h>q.w, length=Math.max(q.h,q.w), depth=Math.min(q.h,q.w);
+        for (let j=Math.ceil(depth*.25);j<=depth*.75;j++) {
+          let n=0;
+          for (let i=0;i<length;i++) n+=o.ink[(q.y+(vertical?i:j))*width+q.x+(vertical?j:i)];
+          if (n>length*.9) return false;
+        }
+      }
       // Window jambs and narrow strips of wall can form closed rectangles.
       if (roomHints?.[center(q)] === 2 && q.doubt) return false;
       return !X.some(x => x.kind === 'basin' ? cut(q, x) > q.w * q.h * 0.6 :
@@ -1637,7 +1647,239 @@
   }
 
   // In a sketch the furniture is drawn with the same line as the walls: small boxes without a door are pieces, not rooms.
+  // On reversed prints a pair of folded leaves can leave either two short
+  // jambs or a tiny door icon at just one jamb. Require both sloping strokes
+  // and clear paper between them and the threshold.
+  function blueprintWalls({ ink, width: W, ppm, words = [], seg, th, stairs = [] }, walls) {
+    const mark = (x, y, mask = ink) => x >= 0 && x < W && mask[Math.round(y) * W + Math.round(x)];
+    function fold(a, b) {
+      const dx = b[0] - a[0],
+        dy = b[1] - a[1],
+        L = hyp(dx, dy);
+      if (L < 0.65 * ppm || L > 2.3 * ppm) return;
+      for (const side of [-1, 1])
+        for (const depth of [0.28, 0.35, 0.42, 0.5, 0.58]) {
+          let hits = 0,
+            clear = 0;
+          for (let i = 2; i <= 18; i++) {
+            const t = i / 20,
+              x = a[0] + dx * t,
+              y = a[1] + dy * t;
+            if (!mark(x, y)) clear++;
+            const h = side * depth * 2 * Math.min(t, 1 - t);
+            for (let j = -3; j <= 3; j++)
+              if (mark(x - dy * (h + j / L), y + dx * (h + j / L))) {
+                hits++;
+                break;
+              }
+          }
+          if (hits >= 14 && clear >= 13) return side;
+        }
+    }
+    const weakGlass = new Set();
+    const ends = walls.flatMap((w) => [w, { a: w.b, b: w.a, ops: w.ops }]);
+    for (const w of walls) {
+      const u = dirOf(w),
+        L = segLen(w),
+        at = (t) => [w.a[0] + u[0] * t, w.a[1] + u[1] * t];
+      for (const o of w.ops)
+        if (o.k === 'd' && o.e - o.s < 0.45 * ppm) {
+          for (let e = o.s + 0.8 * ppm; e <= Math.min(L + th, o.s + 2 * ppm); e += 3) {
+            const side = fold(at(o.s), at(e));
+            if (side) {
+              Object.assign(o, { e: Math.min(L, e), side });
+              break;
+            }
+          }
+        }
+      // Garage thresholds can be drawn as a single rail offset from the
+      // centreline. Require a long blank span across the labelled bay.
+      if (!w.ops.length && L > 2.4 * ppm)
+        for (const word of words) {
+          if (!/^garage$/i.test(word.text)) continue;
+          const p = [(word.x0 + word.x1) / 2, (word.y0 + word.y1) / 2],
+            mid = pos(p, w);
+          if (mid <= 0 || mid >= L || mark(...at(mid))) continue;
+          let s = mid,
+            e = mid;
+          while (s > 0 && !mark(...at(s))) s--;
+          while (e < L && !mark(...at(e))) e++;
+          if (e - s < 2.4 * ppm || e - s > 7 * ppm || s <= 0 || e >= L) continue;
+          const rail = [-1, 1].some((side) => {
+            for (let j = Math.round(th / 2); j <= th; j++) {
+              let n = 0;
+              for (let t = s; t < e; t++) {
+                const [x, y] = at(t);
+                if (mark(x - side * j * u[1], y + side * j * u[0])) n++;
+              }
+              if (n > 0.85 * (e - s)) return true;
+            }
+          });
+          if (rail) w.ops.push({ k: 'd', s, e, side: 1, hinge: 0, doubt: true });
+        }
+      // Icon fragments thinner than half the stroke cannot by themselves
+      // establish a window. Resolve mixed labels across the full wall width.
+      if (seg?.icon && th > 0)
+        w.ops = w.ops.filter((o) => {
+          if (o.k === 'g') return true;
+          let glass = 0,
+            door = 0,
+            first = Infinity,
+            last = 0;
+          for (let t = o.s; t < o.e; t++) {
+            const [x, y] = at(t),
+              before = glass;
+            for (let j = -Math.floor(th / 2); j <= th / 2; j++) {
+              const k = seg.icon[Math.round(y + j * u[0]) * W + Math.round(x - j * u[1])];
+              if (k === 1) glass++;
+              if (k === 2) door++;
+            }
+            if (glass - before > th * 0.55) {
+              first = Math.min(first, t);
+              last = t;
+            }
+          }
+          const area = (o.e - o.s) * th;
+          if (glass < area * 0.7) weakGlass.add(o);
+          if (o.k === 'w' && glass < area * 0.45 && last - first > ppm * 0.45) {
+            o.s = first;
+            o.e = last;
+            return true;
+          }
+          if (o.k === 'd' && glass > area * 0.45 && glass > door * 2) {
+            if (L < 2 * ppm && last - first < (o.e - o.s) * 0.7) return false;
+            o.k = 'w';
+          }
+          if (o.k !== 'w' || glass < area * 0.05) return true;
+          // Require a substantial core, not a scattering of thin votes.
+          if (last - first < (o.e - o.s) * 0.5) return false;
+          return glass > area * 0.45;
+        });
+    }
+    for (const w of ends) {
+      const u = dirOf(w),
+        L = segLen(w);
+      for (const other of ends) {
+        const b = other.a,
+          t = pos(b, w);
+        if (b[0] < w.b[0] || (b[0] === w.b[0] && b[1] <= w.b[1])) continue;
+        if (t <= L || t > L + 2.3 * ppm || Math.abs((b[0] - w.b[0]) * u[1] - (b[1] - w.b[1]) * u[0]) > th / 2) continue;
+        if (angDiff(angOf(w), angOf(other)) > 5 || pos(other.b, w) <= t) continue;
+        const side = fold(w.b, b) || fold([w.b[0] + u[0] * th, w.b[1] + u[1] * th], b);
+        if (side) {
+          walls.push({ a: w.b, b, ops: [{ k: 'd', s: 0, e: t - L, side, hinge: 0, doubt: true }] });
+          break;
+        }
+      }
+    }
+    // A cupboard may be outlined with pen-width returns that the model
+    // ignores. Trace the two sides from a wall end, requiring the folded
+    // symbol on the fourth side before restoring the enclosure.
+    for (const w of ends) {
+      const L = segLen(w),
+        [x, y] = dirOf(w);
+      if (L < ppm || Math.min(Math.abs(x), Math.abs(y)) > 0.05 || w.ops.length) continue;
+      for (const sign of [-1, 1]) {
+        const pt = (d, t) => [w.b[0] - x * d - y * t * sign, w.b[1] - y * d + x * t * sign];
+        const lit = (d, t) => mark(...pt(d, t), ink.pale || ink);
+        search: for (let d = Math.round(0.8 * ppm); d < Math.min(L - th, 2 * ppm); d += 2) {
+          let t = Math.round(th);
+          while (t < 2 * ppm && lit(d, t)) t++;
+          if (t < 0.8 * ppm) continue;
+          for (let r = t - 1; r >= 0.8 * ppm; r--) {
+            let j = d;
+            while (j > -0.2 * ppm && lit(j, r)) j--;
+            if (j > 0.4 * ppm || d - j < 0.65 * ppm) continue;
+            const b = pt(j, r),
+              side = fold(w.b, b);
+            if (!side || side * sign > 0) continue;
+            const corner = pt(d, r);
+            if (stairs.some((q) => corner[0] >= q.x && corner[0] <= q.x + q.w && corner[1] >= q.y && corner[1] <= q.y + q.h)) continue;
+            walls.push(
+              { a: pt(d, 0), b: corner, ops: [] },
+              { a: corner, b, ops: [] },
+              { a: w.b, b, ops: [{ k: 'd', s: 0, e: hyp(j, r), side, hinge: 0, doubt: true }] }
+            );
+            break search;
+          }
+        }
+      }
+    }
+    // An entrance between the plan and a labelled porch identifies the
+    // facade. Discard the outer line of posts only when it has no doors.
+    for (const word of words)
+      if (/^porch$/i.test(word.text)) {
+        const p = [(word.x0 + word.x1) / 2, (word.y0 + word.y1) / 2];
+        for (const w of walls) {
+          if (!w.ops.some((o) => o.k === 'd') || pos(p, w) < 0 || pos(p, w) > segLen(w)) continue;
+          const [x, y] = dirOf(w),
+            normal = (q) => (q[1] - w.a[1]) * x - (q[0] - w.a[0]) * y;
+          const d = normal(p),
+            depth = (q) => normal(q) * Math.sign(d);
+          if (Math.abs(d) < th || Math.abs(d) > 2 * ppm) continue;
+          const outer = walls.filter((s) => Math.min(depth(s.a), depth(s.b)) > Math.abs(d));
+          if (
+            !outer.some((s) => s.ops.some((o) => o.k === 'w')) ||
+            outer.some((s) => s.ops.some((o) => o.k === 'd') || Math.max(depth(s.a), depth(s.b)) > 4 * ppm)
+          )
+            continue;
+          // A narrow strip immediately beside the entry can be its jamb.
+          // Keep sidelights when the model spans the width of the frame.
+          w.ops = w.ops.filter(
+            (o) =>
+              !(
+                o.k === 'w' &&
+                weakGlass.has(o) &&
+                o.e - o.s <= 2 * th &&
+                w.ops.some((q) => q.k === 'd' && Math.min(Math.abs(q.s - o.e), Math.abs(q.e - o.s)) < 1.5 * th)
+              )
+          );
+          // Dashed roof lines can join two porch windows into one strip.
+          // Look for matching narrow slots flanking it.
+          const windows = w.ops.filter((o) => o.k === 'w').sort((a, b) => a.s - b.s);
+          const blank = (t) => !mark(w.a[0] + x * t, w.a[1] + y * t);
+          for (let i = 0; i < windows.length; i++) {
+            let j = i;
+            while (j + 1 < windows.length && windows[j + 1].s - windows[j].e < th) j++;
+            if (j === i) continue;
+            const a = Math.round(windows[i].s),
+              b = Math.round(windows[j].e);
+            const slots = [];
+            for (let t = Math.max(1, Math.floor(a - 3 * th)); t < Math.min(segLen(w), b + 3 * th); t++) {
+              if (!blank(t) || blank(t - 1)) continue;
+              const s = t;
+              while (t < segLen(w) && blank(t)) t++;
+              if (t - s > ppm * 0.3 && t - s <= th * 2.5 && t < segLen(w)) slots.push({ s, e: t });
+            }
+            const left = slots.find((q) => Math.abs(q.e - a) < th);
+            const right = slots.find((q) => Math.abs(q.s - b) < th);
+            if (left && right && right.s > left.e && Math.abs(left.e - left.s - right.e + right.s) < th / 2) {
+              w.ops = w.ops.filter((o) => !windows.slice(i, j + 1).includes(o));
+              for (const q of [left, right]) w.ops.push({ ...q, k: 'w', doubt: true });
+            }
+            i = j;
+          }
+          const onPorch = (s) => [s.a, s.b].every((q) => pos(q, w) >= -ppm && pos(q, w) <= segLen(w) + ppm);
+          walls = walls.filter((s) => !onPorch(s) || Math.min(depth(s.a), depth(s.b)) < Math.abs(d) * 0.6);
+          // Stop a side wall at the facade when its last stub runs into
+          // the posts and carries no opening beyond the corner.
+          for (const s of walls)
+            if (s !== w && onPorch(s) && !s.ops.length && angDiff(angOf(w), angOf(s)) > 85) {
+              const corner = cross(w, s);
+              if (!corner || Math.min(depth(s.a), depth(s.b)) >= 0) continue;
+              if (depth(s.b) > th) s.b = corner;
+              if (depth(s.a) > th) s.a = corner;
+            }
+          break;
+        }
+      }
+    return walls;
+  }
   function furnish(o) {
+    if (o.ink?.dark && o.style === 'solid' && o.ppm > 0) {
+      const copy = o.walls.map(w => ({ ...w, ops: (w.ops || []).map(q => ({ ...q })) }));
+      o = { ...o, walls: blueprintWalls(o, copy) };
+    }
     // openings far too narrow to walk or look through are flaws in the drawing, or where a piece touches the wall
     const { ppm } = o, walls = o.walls.map(w => ({ ...w, ops: (w.ops || []).filter(q => q.e - q.s > ppm * (q.k === 'w' ? 0.3 : q.k === 'd' || o.style !== 'line' ? 0.45 : 0)) })); if (o.style !== 'line') return { walls, items: fitted({ ...o, walls }) };
     const X = walls.flatMap(w => [w.a[0], w.b[0]]), Y = walls.flatMap(w => [w.a[1], w.b[1]]), B = [Math.min(...X), Math.max(...X), Math.min(...Y), Math.max(...Y)], r = ppm * 0.22, rim = w => [[0, 0], [0, 1], [1, 2], [1, 3]].some(([i, k]) => Math.abs(w.a[i] - B[k]) < 3 + ppm * 0.05 && Math.abs(w.b[i] - B[k]) < 3 + ppm * 0.05);
